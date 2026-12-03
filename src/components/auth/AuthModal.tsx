@@ -21,6 +21,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
   if (!isOpen) return null;
 
+  const formatAuthError = (err: Error, isRegister: boolean) => {
+    const msg = err.message || '';
+    if (
+      msg.includes('auth/invalid-credential') ||
+      msg.includes('auth/wrong-password') ||
+      msg.includes('auth/user-not-found')
+    ) {
+      return 'Email o password non corretti. Se è il tuo primo accesso dopo il passaggio a Firebase, clicca su "Registrati".';
+    }
+    if (msg.includes('auth/email-already-in-use')) {
+      return 'Questa email è già registrata. Passa alla scheda "Accedi".';
+    }
+    if (msg.includes('auth/weak-password')) {
+      return 'La password è troppo debole: usa almeno 6 caratteri.';
+    }
+    if (msg.includes('auth/invalid-email')) {
+      return 'Inserisci un indirizzo email valido.';
+    }
+    if (msg.includes('auth/network-request-failed')) {
+      return 'Errore di connessione di rete. Controlla Internet e riprova.';
+    }
+    if (msg.includes('auth/too-many-requests')) {
+      return 'Troppi tentativi ravvicinati. Attendi un minuto e riprova.';
+    }
+    return isRegister
+      ? `Errore durante la registrazione: ${msg}`
+      : `Errore durante l'accesso: ${msg}`;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -31,11 +60,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       if (mode === 'login') {
         const { error: err } = await signIn(email, password);
         if (err) {
-          setError(
-            err.message.includes('Invalid login credentials')
-              ? 'Email o password non corretti. Ricontrolla i tuoi dati.'
-              : err.message
-          );
+          setError(formatAuthError(err, false));
         } else {
           onClose();
           if (onSuccess) onSuccess();
@@ -49,17 +74,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
         const { error: err } = await signUp(email, password, hostName);
         if (err) {
-          setError(
-            err.message.includes('User already registered')
-              ? 'Questa email è già registrata. Prova ad accedere.'
-              : err.message
-          );
+          setError(formatAuthError(err, true));
         } else {
           setSuccessMsg('Account creato con successo! Puoi ora iniziare la tua prova gratuita.');
           setTimeout(() => {
             onClose();
             if (onSuccess) onSuccess();
-          }, 1200);
+          }, 1000);
         }
       }
     } catch {

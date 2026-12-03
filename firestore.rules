@@ -1,0 +1,514 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — GuestGuide (Vacation Rental Guidebook SaaS)
+// ===============================================================
+//
+// Authentication:
+//   - Firebase Authentication (Email/Password).
+//   - Hosts sign in immediately without mandatory email verification;
+//     email_verified is intentionally NOT required for normal host flows.
+//   - SuperAdmin authority is derived exclusively from the verified auth
+//     token email ('silveriopintus@gmail.com') or a trusted custom claim
+//     ('superadmin' == true), never from client-supplied document data.
+//
+// Collection: host_subscriptions
+// Document ID: {uid} (matches Firebase Auth UID)
+// Fields:
+//   - userId: string (required, == uid, immutable, 1..128 chars)
+//   - email: string (required, valid email, <= 254 chars; must match auth token email on host self-create)
+//   - role: string (required, enum: 'host' | 'superadmin'; locked to 'host' on host self-create)
+//   - accessType: string (required, enum: 'free_trial' | 'lemonsqueezy' | 'manual_grant' | 'lifetime'; locked to 'free_trial' on host self-create)
+//   - validUntil: string | null (required key; ISO-8601 date string <= 64 chars or null; non-null string required on host self-create)
+//   - maxProperties: int (required, 0..1000; locked to 1 on host self-create)
+//   - isActive: bool (required; locked to true on host self-create)
+//   - adminNotes: string (required, <= 2000 chars; locked to '' on host self-create)
+//   - lsCustomerId: string | null (optional, <= 128 chars; disallowed on host self-create)
+//   - lsSubscriptionId: string | null (optional, <= 128 chars; disallowed on host self-create)
+//   - createdAt: string (required, ISO-8601 date string <= 64 chars, immutable)
+//   - updatedAt: string (required, ISO-8601 date string <= 64 chars)
+// Access:
+//   - SuperAdmin: full read (get, list) and write (create, update, delete).
+//   - Owner (uid == auth.uid): get only (never list) + strict one-time free_trial create; update/delete denied.
+//
+// Collection: properties
+// Document ID: {propertyId}
+// Fields:
+//   - id: string (required, == propertyId, immutable, 1..128 chars)
+//   - userId: string (required, == auth.uid on create, immutable, 1..128 chars)
+//   - slug: string (optional, <= 160 chars)
+//   - name: string (required, 1..200 chars)
+//   - description: string (required, <= 3000 chars)
+//   - hostName: string (required, <= 120 chars)
+//   - hostPhone: string (required, <= 40 chars)
+//   - hostPhotoUrl: string (required, '' or http(s) URL <= 2048 chars)
+//   - wifiName: string (required, <= 120 chars)
+//   - wifiPassword: string (required, <= 128 chars)
+//   - checkinTime: string (required, <= 20 chars)
+//   - checkoutTime: string (required, <= 20 chars)
+//   - checkinInstructions: map (required, MultiLang keys subset of [it,en,fr,es,de], each <= 3000 chars)
+//   - checkoutInstructions: map (required, MultiLang keys subset of [it,en,fr,es,de], each <= 3000 chars)
+//   - welcomeText: map (required, MultiLang keys subset of [it,en,fr,es,de], each <= 3000 chars)
+//   - address: string (required, <= 300 chars)
+//   - city: string (required, <= 120 chars)
+//   - adminPin: string (optional, <= 16 chars)
+//     NOTE: Because public guidebooks (isPublic == true) are readable by unauthenticated guests,
+//     avoid relying on adminPin as a security boundary; consider moving it to a private doc in production.
+//   - isPublic: bool (required)
+//   - createdAt: string (optional, ISO-8601 date string <= 64 chars, immutable once set)
+//   - updatedAt: string (optional, ISO-8601 date string <= 64 chars)
+// Access:
+//   - Read (get, list): public if isPublic == true, or document owner, or SuperAdmin.
+//     (Unauthenticated list queries MUST filter with where('isPublic', '==', true).)
+//   - Create/Update/Delete: authenticated owner only, with full schema validation.
+//
+// Subcollection: properties/{propertyId}/house_rules
+// Document ID: {ruleId}
+// Fields:
+//   - id: string (required, == ruleId, immutable, 1..128 chars)
+//   - propertyId: string (required, == parent propertyId, immutable, 1..128 chars)
+//   - icon: string (required, 1..64 chars)
+//   - label: map (required, MultiLang keys subset of [it,en,fr,es,de], each <= 500 chars)
+//   - sortOrder: number (required, 0..10000)
+// Access:
+//   - Read: if parent property exists and (isPublic == true OR caller owns parent property), or SuperAdmin.
+//   - Create/Update/Delete: parent property owner only, with full schema validation.
+//
+// Subcollection: properties/{propertyId}/local_places
+// Document ID: {placeId}
+// Fields:
+//   - id: string (required, == placeId, immutable, 1..128 chars)
+//   - propertyId: string (required, == parent propertyId, immutable, 1..128 chars)
+//   - category: string (required, enum: 'restaurant' | 'bar' | 'supermarket' | 'attraction' | 'pharmacy')
+//   - name: string (required, 1..200 chars)
+//   - address: string (required, <= 300 chars)
+//   - description: map (required, MultiLang keys subset of [it,en,fr,es,de], each <= 2000 chars)
+//   - mapsUrl: string (required, '' or http(s) URL <= 2048 chars)
+//   - phone: string (required, <= 40 chars)
+//   - sortOrder: number (required, 0..10000)
+// Access:
+//   - Read: if parent property exists and (isPublic == true OR caller owns parent property), or SuperAdmin.
+//   - Create/Update/Delete: parent property owner only, with full schema validation.
+//
+// Subcollection: properties/{propertyId}/transactions
+// Document ID: {txId}
+// Fields:
+//   - id: string (required, == txId, immutable, 1..128 chars)
+//   - propertyId: string (required, == parent propertyId, immutable, 1..128 chars)
+//   - date: string (required, YYYY-MM-DD or ISO-8601 prefix, <= 64 chars)
+//   - type: string (required, enum: 'income' | 'expense')
+//   - category: string (required, 1..64 chars)
+//   - description: string (required, 1..500 chars)
+//   - amount: number (required, > 0 and <= 100000000)
+//   - notes: string (required, <= 2000 chars)
+//   - createdAt: string (optional, ISO-8601 date string <= 64 chars, immutable once set)
+// Access:
+//   - Strictly private financial records: Read/Create/Update/Delete allowed ONLY for the
+//     authenticated owner of the existing parent property. Never readable by guests.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the caller is the trusted SuperAdmin (derived strictly from auth token)
+    function isSuperAdmin() {
+      return isAuthenticated() &&
+             (('email' in request.auth.token &&
+               request.auth.token.email == 'silveriopintus@gmail.com') ||
+              ('superadmin' in request.auth.token &&
+               request.auth.token.superadmin == true));
+    }
+
+    // Check if caller owns a user-keyed document
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if caller owns the existing document via its userId field
+    function isDocOwner() {
+      return isAuthenticated() &&
+             resource != null &&
+             resource.data.userId == request.auth.uid;
+    }
+
+    // Verify userId matches authenticated caller on create
+    function uidUnchanged() {
+      return request.resource.data.userId == request.auth.uid;
+    }
+
+    // Ensure userId is not modified on update
+    function uidNotModified() {
+      return request.resource.data.userId == resource.data.userId;
+    }
+
+    // Validate required fields exist on the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Enforce strict schema (no extraneous fields)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Ensure specified immutable fields are not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Ensure an optional immutable field cannot be changed once set
+    function isOptionalImmutableUnchanged(field) {
+      return !(field in resource.data) ||
+             (field in request.resource.data &&
+              request.resource.data[field] == resource.data[field]);
+    }
+
+    // Validate string length bounds
+    function validStringLength(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    // Validate optional string field (when present)
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             validStringLength(data[field], minLen, maxLen);
+    }
+
+    // Validate optional nullable string field (omitted, null, or bounded string)
+    function isValidOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             validStringLength(data[field], 0, maxLen);
+    }
+
+    // Validate HTTP(S) URL format
+    function isValidUrl(url) {
+      return url is string &&
+             (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate a required string field that is either empty '' or a bounded http(s) URL
+    function isValidOptionalUrlString(val, maxLen) {
+      return val is string &&
+             val.size() <= maxLen &&
+             (val == '' || isValidUrl(val));
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate ISO-8601 date-time string format (format check only; prefer Timestamp for logical checks)
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() <= 64 &&
+             dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    // Validate YYYY-MM-DD (or ISO-8601) transaction date string
+    function isValidTxDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() <= 64 &&
+             dateStr.matches("^\\d{4}-\\d{2}-\\d{2}(T.*)?$");
+    }
+
+    // Validate optional ISO-8601 date string field
+    function isValidOptionalDateString(data, field) {
+      return !(field in data) || isValidDateString(data[field]);
+    }
+
+    // Validate MultiLang map ({ it?, en?, fr?, es?, de? }) with strict key & length bounds
+    function isValidMultiLangMap(m, maxLen) {
+      return m is map &&
+             m.keys().hasOnly(['it', 'en', 'fr', 'es', 'de']) &&
+             (!('it' in m) || validStringLength(m.it, 0, maxLen)) &&
+             (!('en' in m) || validStringLength(m.en, 0, maxLen)) &&
+             (!('fr' in m) || validStringLength(m.fr, 0, maxLen)) &&
+             (!('es' in m) || validStringLength(m.es, 0, maxLen)) &&
+             (!('de' in m) || validStringLength(m.de, 0, maxLen));
+    }
+
+    // Parent property helpers (guard against orphaned subcollection access)
+    function propertyExists(propertyId) {
+      return exists(/databases/$(database)/documents/properties/$(propertyId));
+    }
+
+    function getPropertyData(propertyId) {
+      return get(/databases/$(database)/documents/properties/$(propertyId)).data;
+    }
+
+    function isPropertyOwner(propertyId) {
+      return isAuthenticated() &&
+             propertyExists(propertyId) &&
+             getPropertyData(propertyId).userId == request.auth.uid;
+    }
+
+    function isPropertyPublic(propertyId) {
+      return propertyExists(propertyId) &&
+             getPropertyData(propertyId).isPublic == true;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidHostSubscription(data, uid) {
+      return hasOnlyAllowedFields([
+               'userId', 'email', 'role', 'accessType', 'validUntil',
+               'maxProperties', 'isActive', 'adminNotes',
+               'lsCustomerId', 'lsSubscriptionId', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'userId', 'email', 'role', 'accessType', 'validUntil',
+               'maxProperties', 'isActive', 'adminNotes', 'createdAt', 'updatedAt'
+             ]) &&
+             validStringLength(data.userId, 1, 128) &&
+             data.userId == uid &&
+             isValidEmail(data.email) &&
+             data.role in ['host', 'superadmin'] &&
+             data.accessType in ['free_trial', 'lemonsqueezy', 'manual_grant', 'lifetime'] &&
+             (data.validUntil == null || isValidDateString(data.validUntil)) &&
+             data.maxProperties is int &&
+             data.maxProperties >= 0 &&
+             data.maxProperties <= 1000 &&
+             data.isActive is bool &&
+             validStringLength(data.adminNotes, 0, 2000) &&
+             isValidOptionalNullableString(data, 'lsCustomerId', 128) &&
+             isValidOptionalNullableString(data, 'lsSubscriptionId', 128) &&
+             isValidDateString(data.createdAt) &&
+             isValidDateString(data.updatedAt);
+    }
+
+    // Strict invariants for a host initializing their own 14-day free trial
+    function isValidNewHostTrial(data, uid) {
+      return isValidHostSubscription(data, uid) &&
+             hasOnlyAllowedFields([
+               'userId', 'email', 'role', 'accessType', 'validUntil',
+               'maxProperties', 'isActive', 'adminNotes', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == request.auth.uid &&
+             'email' in request.auth.token &&
+             data.email == request.auth.token.email &&
+             data.role == 'host' &&
+             data.accessType == 'free_trial' &&
+             data.validUntil is string &&
+             isValidDateString(data.validUntil) &&
+             data.maxProperties == 1 &&
+             data.isActive == true &&
+             data.adminNotes == '';
+    }
+
+    function isValidProperty(data, propertyId) {
+      return hasOnlyAllowedFields([
+               'id', 'userId', 'slug', 'name', 'description',
+               'hostName', 'hostPhone', 'hostPhotoUrl',
+               'wifiName', 'wifiPassword',
+               'checkinTime', 'checkoutTime',
+               'checkinInstructions', 'checkoutInstructions', 'welcomeText',
+               'address', 'city', 'adminPin', 'isPublic',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'id', 'userId', 'name', 'description',
+               'hostName', 'hostPhone', 'hostPhotoUrl',
+               'wifiName', 'wifiPassword',
+               'checkinTime', 'checkoutTime',
+               'checkinInstructions', 'checkoutInstructions', 'welcomeText',
+               'address', 'city', 'isPublic'
+             ]) &&
+             validStringLength(data.id, 1, 128) &&
+             data.id == propertyId &&
+             validStringLength(data.userId, 1, 128) &&
+             isValidOptionalString(data, 'slug', 0, 160) &&
+             validStringLength(data.name, 1, 200) &&
+             validStringLength(data.description, 0, 3000) &&
+             validStringLength(data.hostName, 0, 120) &&
+             validStringLength(data.hostPhone, 0, 40) &&
+             isValidOptionalUrlString(data.hostPhotoUrl, 2048) &&
+             validStringLength(data.wifiName, 0, 120) &&
+             validStringLength(data.wifiPassword, 0, 128) &&
+             validStringLength(data.checkinTime, 0, 20) &&
+             validStringLength(data.checkoutTime, 0, 20) &&
+             isValidMultiLangMap(data.checkinInstructions, 3000) &&
+             isValidMultiLangMap(data.checkoutInstructions, 3000) &&
+             isValidMultiLangMap(data.welcomeText, 3000) &&
+             validStringLength(data.address, 0, 300) &&
+             validStringLength(data.city, 0, 120) &&
+             isValidOptionalString(data, 'adminPin', 0, 16) &&
+             data.isPublic is bool &&
+             isValidOptionalDateString(data, 'createdAt') &&
+             isValidOptionalDateString(data, 'updatedAt');
+    }
+
+    function isValidHouseRule(data, propertyId, ruleId) {
+      return hasOnlyAllowedFields(['id', 'propertyId', 'icon', 'label', 'sortOrder']) &&
+             hasRequiredFields(['id', 'propertyId', 'icon', 'label', 'sortOrder']) &&
+             validStringLength(data.id, 1, 128) &&
+             data.id == ruleId &&
+             validStringLength(data.propertyId, 1, 128) &&
+             data.propertyId == propertyId &&
+             validStringLength(data.icon, 1, 64) &&
+             isValidMultiLangMap(data.label, 500) &&
+             data.sortOrder is number &&
+             data.sortOrder >= 0 &&
+             data.sortOrder <= 10000;
+    }
+
+    function isValidLocalPlace(data, propertyId, placeId) {
+      return hasOnlyAllowedFields([
+               'id', 'propertyId', 'category', 'name', 'address',
+               'description', 'mapsUrl', 'phone', 'sortOrder'
+             ]) &&
+             hasRequiredFields([
+               'id', 'propertyId', 'category', 'name', 'address',
+               'description', 'mapsUrl', 'phone', 'sortOrder'
+             ]) &&
+             validStringLength(data.id, 1, 128) &&
+             data.id == placeId &&
+             validStringLength(data.propertyId, 1, 128) &&
+             data.propertyId == propertyId &&
+             data.category in ['restaurant', 'bar', 'supermarket', 'attraction', 'pharmacy'] &&
+             validStringLength(data.name, 1, 200) &&
+             validStringLength(data.address, 0, 300) &&
+             isValidMultiLangMap(data.description, 2000) &&
+             isValidOptionalUrlString(data.mapsUrl, 2048) &&
+             validStringLength(data.phone, 0, 40) &&
+             data.sortOrder is number &&
+             data.sortOrder >= 0 &&
+             data.sortOrder <= 10000;
+    }
+
+    function isValidTransaction(data, propertyId, txId) {
+      return hasOnlyAllowedFields([
+               'id', 'propertyId', 'date', 'type', 'category',
+               'description', 'amount', 'notes', 'createdAt'
+             ]) &&
+             hasRequiredFields([
+               'id', 'propertyId', 'date', 'type', 'category',
+               'description', 'amount', 'notes'
+             ]) &&
+             validStringLength(data.id, 1, 128) &&
+             data.id == txId &&
+             validStringLength(data.propertyId, 1, 128) &&
+             data.propertyId == propertyId &&
+             isValidTxDateString(data.date) &&
+             data.type in ['income', 'expense'] &&
+             validStringLength(data.category, 1, 64) &&
+             validStringLength(data.description, 1, 500) &&
+             data.amount is number &&
+             data.amount > 0 &&
+             data.amount <= 100000000 &&
+             validStringLength(data.notes, 0, 2000) &&
+             isValidOptionalDateString(data, 'createdAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Host Subscriptions (Contains PII: email, billing IDs, admin notes)
+    match /host_subscriptions/{uid} {
+      // Owner can read ONLY their own subscription; SuperAdmin can read any
+      allow get: if isOwner(uid) || isSuperAdmin();
+      // Only SuperAdmin can list all host subscriptions (prevents PII leakage)
+      allow list: if isSuperAdmin();
+
+      // SuperAdmin can create any valid subscription; normal hosts can ONLY self-initialize a 14-day free trial
+      allow create: if (isSuperAdmin() && isValidHostSubscription(request.resource.data, uid)) ||
+                       (isOwner(uid) && isValidNewHostTrial(request.resource.data, uid));
+
+      // Only SuperAdmin can update or delete subscriptions (prevents privilege escalation & trial resets)
+      allow update: if isSuperAdmin() &&
+                       isValidHostSubscription(request.resource.data, uid) &&
+                       areImmutableFieldsUnchanged(['userId']) &&
+                       isOptionalImmutableUnchanged('createdAt');
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. Properties (Public guidebooks readable by guests; private or owned readable by host/SuperAdmin)
+    match /properties/{propertyId} {
+      allow read: if resource.data.isPublic == true ||
+                     isDocOwner() ||
+                     isSuperAdmin();
+
+      allow create: if isAuthenticated() &&
+                       uidUnchanged() &&
+                       isValidProperty(request.resource.data, propertyId);
+
+      allow update: if isDocOwner() &&
+                       uidNotModified() &&
+                       isValidProperty(request.resource.data, propertyId) &&
+                       areImmutableFieldsUnchanged(['id', 'userId']) &&
+                       isOptionalImmutableUnchanged('createdAt');
+
+      allow delete: if isDocOwner();
+
+      // 3. House Rules subcollection
+      match /house_rules/{ruleId} {
+        allow read: if isSuperAdmin() ||
+                       isPropertyPublic(propertyId) ||
+                       isPropertyOwner(propertyId);
+
+        allow create: if isPropertyOwner(propertyId) &&
+                         isValidHouseRule(request.resource.data, propertyId, ruleId);
+
+        allow update: if isPropertyOwner(propertyId) &&
+                         isValidHouseRule(request.resource.data, propertyId, ruleId) &&
+                         areImmutableFieldsUnchanged(['id', 'propertyId']);
+
+        allow delete: if isPropertyOwner(propertyId);
+      }
+
+      // 4. Local Places subcollection
+      match /local_places/{placeId} {
+        allow read: if isSuperAdmin() ||
+                       isPropertyPublic(propertyId) ||
+                       isPropertyOwner(propertyId);
+
+        allow create: if isPropertyOwner(propertyId) &&
+                         isValidLocalPlace(request.resource.data, propertyId, placeId);
+
+        allow update: if isPropertyOwner(propertyId) &&
+                         isValidLocalPlace(request.resource.data, propertyId, placeId) &&
+                         areImmutableFieldsUnchanged(['id', 'propertyId']);
+
+        allow delete: if isPropertyOwner(propertyId);
+      }
+
+      // 5. Financial Transactions subcollection (Strictly private to property owner)
+      match /transactions/{txId} {
+        allow read: if isPropertyOwner(propertyId);
+
+        allow create: if isPropertyOwner(propertyId) &&
+                         isValidTransaction(request.resource.data, propertyId, txId);
+
+        allow update: if isPropertyOwner(propertyId) &&
+                         isValidTransaction(request.resource.data, propertyId, txId) &&
+                         areImmutableFieldsUnchanged(['id', 'propertyId']) &&
+                         isOptionalImmutableUnchanged('createdAt');
+
+        allow delete: if isPropertyOwner(propertyId);
+      }
+    }
+
+    // 6. Default deny-all fallback for any other path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

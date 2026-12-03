@@ -1,11 +1,18 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import type { User, Session } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import {
+  type User,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  signOut as firebaseSignOut,
+  onAuthStateChanged,
+} from 'firebase/auth';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { auth, firestore, isFirebaseConfigured } from '@/lib/firebase';
 import type { HostSubscription } from '@/types';
 
 interface AuthContextType {
   user: User | null;
-  session: Session | null;
   subscription: HostSubscription | null;
   isSuperAdmin: boolean;
   isLoading: boolean;
@@ -17,7 +24,6 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Lista email SuperAdmin autorizzate (con fallback garantito)
 const SUPERADMIN_EMAILS = [
   'silveriopintus@gmail.com',
   (import.meta.env.VITE_SUPERADMIN_EMAIL || '').toLowerCase().trim(),
@@ -30,148 +36,117 @@ export const isSuperAdminEmail = (email?: string | null): boolean => {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
   const [subscription, setSubscription] = useState<HostSubscription | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const fetchSubscription = useCallback(async (userId: string, userEmail: string) => {
-    if (!isSupabaseConfigured) return;
+  const fetchOrCreateSubscription = useCallback(async (uid: string, userEmail: string) => {
+    if (!isFirebaseConfigured) return;
     const isUserOwner = isSuperAdminEmail(userEmail);
+    const subRef = doc(firestore, 'host_subscriptions', uid);
 
     try {
-      const { data, error } = await supabase
-        .from('host_subscriptions')
-        .select('*')
-        .eq('user_id', userId)
-        .maybeSingle();
+      const snap = await getDoc(subRef);
 
-      if (error) {
-        console.warn('Errore lettura sottoscrizione:', error.message);
-        // Fallback per SuperAdmin
-        if (isUserOwner) {
-          setSubscription({
-            id: userId,
-            userId: userId,
-            email: userEmail,
+      if (snap.exists()) {
+        const data = snap.data();
+
+        // Se è il SuperAdmin ma sul DB non è ancora marcato superadmin/lifetime, aggiornalo
+        if (isUserOwner && (data.role !== 'superadmin' || data.accessType !== 'lifetime')) {
+          const now = new Date().toISOString();
+          await updateDoc(subRef, {
             role: 'superadmin',
             accessType: 'lifetime',
             validUntil: null,
             maxProperties: 99,
             isActive: true,
+            updatedAt: now,
           });
-        }
-        return;
-      }
-
-      if (data) {
-        // Se è il SuperAdmin ma sul DB era ancora segnato come 'host', eleviamolo sul DB
-        if (isUserOwner && (data.role !== 'superadmin' || data.access_type !== 'lifetime')) {
-          await supabase
-            .from('host_subscriptions')
-            .update({
-              role: 'superadmin',
-              access_type: 'lifetime',
-              valid_until: null,
-              max_properties: 99,
-              is_active: true,
-            })
-            .eq('user_id', userId);
-
           setSubscription({
-            id: data.id,
-            userId: data.user_id,
-            email: data.email,
+            id: uid,
+            userId: uid,
+            email: (data.email as string) || userEmail,
             role: 'superadmin',
             accessType: 'lifetime',
             validUntil: null,
             maxProperties: 99,
             isActive: true,
-            adminNotes: data.admin_notes,
-            createdAt: data.created_at,
+            adminNotes: (data.adminNotes as string) || '',
+            createdAt: (data.createdAt as string) || now,
           });
           return;
         }
 
         setSubscription({
-          id: data.id,
-          userId: data.user_id,
-          email: data.email,
-          role: isUserOwner ? 'superadmin' : data.role,
-          accessType: isUserOwner ? 'lifetime' : data.access_type,
-          validUntil: isUserOwner ? null : data.valid_until,
-          maxProperties: isUserOwner ? 99 : data.max_properties,
-          isActive: data.is_active,
-          adminNotes: data.admin_notes,
-          lsCustomerId: data.ls_customer_id,
-          lsSubscriptionId: data.ls_subscription_id,
-          createdAt: data.created_at,
+          id: snap.id,
+          userId: (data.userId as string) || uid,
+          email: (data.email as string) || userEmail,
+          role: isUserOwner ? 'superadmin' : (data.role as 'host' | 'superadmin') || 'host',
+          accessType: isUserOwner ? 'lifetime' : (data.accessType as HostSubscription['accessType']) || 'free_trial',
+          validUntil: isUserOwner ? null : (data.validUntil as string | null) ?? null,
+          maxProperties: isUserOwner ? 99 : Number(data.maxProperties ?? 1),
+          isActive: data.isActive !== false,
+          adminNotes: (data.adminNotes as string) || '',
+          lsCustomerId: data.lsCustomerId as string | undefined,
+          lsSubscriptionId: data.lsSubscriptionId as string | undefined,
+          createdAt: data.createdAt as string | undefined,
         });
       } else {
-        // Se la riga non esiste ancora, creiamola
-        const newSub = {
-          user_id: userId,
+        const now = new Date().toISOString();
+        const trialEnd = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+
+        const newSubData = {
+          userId: uid,
           email: userEmail,
-          role: isUserOwner ? 'superadmin' : 'host',
-          access_type: isUserOwner ? 'lifetime' : 'free_trial',
-          valid_until: isUserOwner ? null : new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
-          max_properties: isUserOwner ? 99 : 1,
-          is_active: true,
+          role: isUserOwner ? ('superadmin' as const) : ('host' as const),
+          accessType: isUserOwner ? ('lifetime' as const) : ('free_trial' as const),
+          validUntil: isUserOwner ? null : trialEnd,
+          maxProperties: isUserOwner ? 99 : 1,
+          isActive: true,
+          adminNotes: '',
+          createdAt: now,
+          updatedAt: now,
         };
 
-        const { data: inserted, error: insertErr } = await supabase
-          .from('host_subscriptions')
-          .upsert(newSub, { onConflict: 'user_id' })
-          .select()
-          .single();
+        await setDoc(subRef, newSubData);
 
-        if (!insertErr && inserted) {
-          setSubscription({
-            id: inserted.id,
-            userId: inserted.user_id,
-            email: inserted.email,
-            role: inserted.role,
-            accessType: inserted.access_type,
-            validUntil: inserted.valid_until,
-            maxProperties: inserted.max_properties,
-            isActive: inserted.is_active,
-            adminNotes: inserted.admin_notes,
-            createdAt: inserted.created_at,
-          });
-        }
+        setSubscription({
+          id: uid,
+          ...newSubData,
+        });
       }
     } catch (err) {
-      console.error('Errore nel recupero sottoscrizione host:', err);
+      console.warn('Errore lettura/creazione sottoscrizione Firestore:', err);
+      if (isUserOwner) {
+        setSubscription({
+          id: uid,
+          userId: uid,
+          email: userEmail,
+          role: 'superadmin',
+          accessType: 'lifetime',
+          validUntil: null,
+          maxProperties: 99,
+          isActive: true,
+        });
+      }
     }
   }, []);
 
   const refreshSubscription = useCallback(async () => {
     if (user) {
-      await fetchSubscription(user.id, user.email || '');
+      await fetchOrCreateSubscription(user.uid, user.email || '');
     }
-  }, [user, fetchSubscription]);
+  }, [user, fetchOrCreateSubscription]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured) {
+    if (!isFirebaseConfigured) {
       setIsLoading(false);
       return;
     }
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        fetchSubscription(session.user.id, session.user.email || '');
-      }
-      setIsLoading(false);
-    });
-
-    const {
-      data: { subscription: authListener },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        await fetchSubscription(session.user.id, session.user.email || '');
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      if (firebaseUser) {
+        await fetchOrCreateSubscription(firebaseUser.uid, firebaseUser.email || '');
       } else {
         setSubscription(null);
       }
@@ -179,40 +154,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => {
-      authListener.unsubscribe();
+      unsubscribe();
     };
-  }, [fetchSubscription]);
+  }, [fetchOrCreateSubscription]);
 
   const signIn = async (email: string, password: string) => {
-    if (!isSupabaseConfigured) {
-      return { error: new Error('Supabase non è configurato. Controlla il file .env.') };
+    if (!isFirebaseConfigured) {
+      return { error: new Error('Firebase non è configurato. Controlla il file .env.') };
     }
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error ? new Error(error.message) : null };
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+      return { error: null };
+    } catch (err: unknown) {
+      return { error: err instanceof Error ? err : new Error('Errore durante il login.') };
+    }
   };
 
   const signUp = async (email: string, password: string, hostName?: string) => {
-    if (!isSupabaseConfigured) {
-      return { error: new Error('Supabase non è configurato. Controlla il file .env.') };
+    if (!isFirebaseConfigured) {
+      return { error: new Error('Firebase non è configurato. Controlla il file .env.') };
     }
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: hostName || '',
-        },
-      },
-    });
-    return { error: error ? new Error(error.message) : null };
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (hostName && hostName.trim()) {
+        await updateProfile(cred.user, { displayName: hostName.trim() });
+      }
+      await fetchOrCreateSubscription(cred.user.uid, cred.user.email || email.trim());
+      return { error: null };
+    } catch (err: unknown) {
+      return { error: err instanceof Error ? err : new Error('Errore durante la registrazione.') };
+    }
   };
 
   const signOut = async () => {
-    if (isSupabaseConfigured) {
-      await supabase.auth.signOut();
+    if (isFirebaseConfigured) {
+      await firebaseSignOut(auth);
     }
     setUser(null);
-    setSession(null);
     setSubscription(null);
   };
 
@@ -224,7 +202,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         user,
-        session,
         subscription,
         isSuperAdmin,
         isLoading,
@@ -242,7 +219,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
-    throw new Error('useAuth deve essere utilizzato all\'interno di un AuthProvider');
+    throw new Error("useAuth deve essere utilizzato all'interno di un AuthProvider");
   }
   return context;
 };

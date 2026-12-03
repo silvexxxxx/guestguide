@@ -1,9 +1,17 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Crown, ShieldAlert, Sparkles, Gift, Clock, CheckCircle2,
-  AlertTriangle, Search, RefreshCw, UserCheck, Plus, Home, FileText
+  Crown, Sparkles, Clock, CheckCircle2,
+  Search, RefreshCw, FileText,
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import {
+  collection,
+  doc,
+  getDocs,
+  updateDoc,
+  query,
+  orderBy,
+} from 'firebase/firestore';
+import { firestore } from '@/lib/firebase';
 import type { HostSubscription, AccessType } from '@/types';
 
 export const SuperAdminPanel: React.FC = () => {
@@ -18,33 +26,29 @@ export const SuperAdminPanel: React.FC = () => {
   const fetchAllSubscriptions = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('host_subscriptions')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        console.error('Errore recupero hosts:', error);
-      } else if (data) {
-        setSubscriptions(
-          data.map((item) => ({
-            id: item.id,
-            userId: item.user_id,
-            email: item.email,
-            role: item.role,
-            accessType: item.access_type,
-            validUntil: item.valid_until,
-            maxProperties: item.max_properties,
-            isActive: item.is_active,
-            adminNotes: item.admin_notes || '',
-            lsCustomerId: item.ls_customer_id,
-            lsSubscriptionId: item.ls_subscription_id,
-            createdAt: item.created_at,
-          }))
-        );
-      }
+      const q = query(collection(firestore, 'host_subscriptions'), orderBy('createdAt', 'desc'));
+      const snap = await getDocs(q);
+      setSubscriptions(
+        snap.docs.map((d) => {
+          const item = d.data();
+          return {
+            id: d.id,
+            userId: (item.userId as string) || d.id,
+            email: (item.email as string) || '',
+            role: (item.role as 'host' | 'superadmin') || 'host',
+            accessType: (item.accessType as AccessType) || 'free_trial',
+            validUntil: (item.validUntil as string | null) ?? null,
+            maxProperties: Number(item.maxProperties ?? 1),
+            isActive: item.isActive !== false,
+            adminNotes: (item.adminNotes as string) || '',
+            lsCustomerId: item.lsCustomerId as string | undefined,
+            lsSubscriptionId: item.lsSubscriptionId as string | undefined,
+            createdAt: item.createdAt as string | undefined,
+          };
+        })
+      );
     } catch (err) {
-      console.error(err);
+      console.error('Errore recupero hosts da Firestore:', err);
     } finally {
       setLoading(false);
     }
@@ -59,102 +63,92 @@ export const SuperAdminPanel: React.FC = () => {
     setTimeout(() => setActionSuccess(null), 3500);
   };
 
-  // Funzione: Regala 5 Anni
   const handleGrant5Years = async (sub: HostSubscription) => {
     const fiveYearsFromNow = new Date();
     fiveYearsFromNow.setFullYear(fiveYearsFromNow.getFullYear() + 5);
 
-    const { error } = await supabase
-      .from('host_subscriptions')
-      .update({
-        access_type: 'manual_grant',
-        valid_until: fiveYearsFromNow.toISOString(),
-        is_active: true,
-        admin_notes: sub.adminNotes
+    try {
+      await updateDoc(doc(firestore, 'host_subscriptions', sub.id), {
+        accessType: 'manual_grant',
+        validUntil: fiveYearsFromNow.toISOString(),
+        isActive: true,
+        adminNotes: sub.adminNotes
           ? `${sub.adminNotes} (Concesso 5 anni il ${new Date().toLocaleDateString('it-IT')})`
           : `Concesso 5 anni il ${new Date().toLocaleDateString('it-IT')}`,
-      })
-      .eq('id', sub.id);
-
-    if (!error) {
+        updatedAt: new Date().toISOString(),
+      });
       showNotification(`✨ Accesso di 5 Anni assegnato a ${sub.email}!`);
       fetchAllSubscriptions();
-    } else {
-      alert(`Errore: ${error.message}`);
+    } catch (err: unknown) {
+      alert(`Errore: ${err instanceof Error ? err.message : 'Operazione non riuscita'}`);
     }
   };
 
-  // Funzione: Regala a Vita (Lifetime)
   const handleGrantLifetime = async (sub: HostSubscription) => {
-    const { error } = await supabase
-      .from('host_subscriptions')
-      .update({
-        access_type: 'lifetime',
-        valid_until: null,
-        is_active: true,
-        admin_notes: sub.adminNotes
+    try {
+      await updateDoc(doc(firestore, 'host_subscriptions', sub.id), {
+        accessType: 'lifetime',
+        validUntil: null,
+        isActive: true,
+        adminNotes: sub.adminNotes
           ? `${sub.adminNotes} (Licenza Lifetime concessa il ${new Date().toLocaleDateString('it-IT')})`
           : `Licenza Lifetime concessa il ${new Date().toLocaleDateString('it-IT')}`,
-      })
-      .eq('id', sub.id);
-
-    if (!error) {
+        updatedAt: new Date().toISOString(),
+      });
       showNotification(`👑 Licenza a Vita (Lifetime) assegnata a ${sub.email}!`);
       fetchAllSubscriptions();
-    } else {
-      alert(`Errore: ${error.message}`);
+    } catch (err: unknown) {
+      alert(`Errore: ${err instanceof Error ? err.message : 'Operazione non riuscita'}`);
     }
   };
 
-  // Funzione: Reimposta Prova 14 giorni
   const handleResetTrial = async (sub: HostSubscription) => {
     const fourteenDays = new Date();
     fourteenDays.setDate(fourteenDays.getDate() + 14);
 
-    const { error } = await supabase
-      .from('host_subscriptions')
-      .update({
-        access_type: 'free_trial',
-        valid_until: fourteenDays.toISOString(),
-        is_active: true,
-      })
-      .eq('id', sub.id);
-
-    if (!error) {
+    try {
+      await updateDoc(doc(firestore, 'host_subscriptions', sub.id), {
+        accessType: 'free_trial',
+        validUntil: fourteenDays.toISOString(),
+        isActive: true,
+        updatedAt: new Date().toISOString(),
+      });
       showNotification(`Prova di 14 giorni ripristinata per ${sub.email}`);
       fetchAllSubscriptions();
+    } catch (err: unknown) {
+      alert(`Errore: ${err instanceof Error ? err.message : 'Operazione non riuscita'}`);
     }
   };
 
-  // Funzione: Cambia max proprietà
   const handleSetMaxProperties = async (sub: HostSubscription, count: number) => {
-    const { error } = await supabase
-      .from('host_subscriptions')
-      .update({ max_properties: count })
-      .eq('id', sub.id);
-
-    if (!error) {
+    try {
+      await updateDoc(doc(firestore, 'host_subscriptions', sub.id), {
+        maxProperties: count,
+        updatedAt: new Date().toISOString(),
+      });
       showNotification(`Limite impostato a ${count} case per ${sub.email}`);
       fetchAllSubscriptions();
+    } catch (err: unknown) {
+      alert(`Errore: ${err instanceof Error ? err.message : 'Operazione non riuscita'}`);
     }
   };
 
-  // Salva nota amministrativa
   const handleSaveNote = async (id: string) => {
-    const { error } = await supabase
-      .from('host_subscriptions')
-      .update({ admin_notes: tempNote })
-      .eq('id', id);
-
-    if (!error) {
+    try {
+      await updateDoc(doc(firestore, 'host_subscriptions', id), {
+        adminNotes: tempNote,
+        updatedAt: new Date().toISOString(),
+      });
       setEditingNoteId(null);
       fetchAllSubscriptions();
+    } catch (err: unknown) {
+      alert(`Errore: ${err instanceof Error ? err.message : 'Operazione non riuscita'}`);
     }
   };
 
-  // Filtro
   const filtered = subscriptions.filter((sub) => {
-    const matchesSearch = sub.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    const matchesSearch =
+      sub.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (sub.adminNotes && sub.adminNotes.toLowerCase().includes(searchTerm.toLowerCase()));
     const matchesFilter = statusFilter === 'all' || sub.accessType === statusFilter;
     return matchesSearch && matchesFilter;
@@ -169,7 +163,7 @@ export const SuperAdminPanel: React.FC = () => {
       {/* Header Banner SuperAdmin */}
       <div className="bg-gradient-to-r from-purple-900 via-indigo-900 to-amber-900 rounded-3xl p-6 text-white shadow-xl relative overflow-hidden">
         <div className="absolute right-0 top-0 translate-x-8 -translate-y-8 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-        
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-semibold mb-2 backdrop-blur-sm border border-amber-400/30">
@@ -192,7 +186,6 @@ export const SuperAdminPanel: React.FC = () => {
           </button>
         </div>
 
-        {/* Notifica di successo */}
         {actionSuccess && (
           <div className="mt-4 p-3 bg-emerald-500/30 border border-emerald-400/40 rounded-xl flex items-center gap-2 text-emerald-200 text-xs animate-in fade-in duration-200">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
@@ -275,7 +268,6 @@ export const SuperAdminPanel: React.FC = () => {
               return (
                 <div key={sub.id} className="p-5 hover:bg-gray-50/80 transition-colors">
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    {/* Info Host */}
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2.5 flex-wrap">
                         <span className="font-bold text-gray-900 text-sm">{sub.email}</span>
@@ -285,7 +277,6 @@ export const SuperAdminPanel: React.FC = () => {
                           </span>
                         )}
 
-                        {/* Badge Tipo Accesso */}
                         {sub.accessType === 'lifetime' && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-amber-600 text-white text-[11px] font-bold shadow-xs">
                             <Crown className="w-3 h-3" /> A Vita (Lifetime)
@@ -297,9 +288,11 @@ export const SuperAdminPanel: React.FC = () => {
                           </span>
                         )}
                         {sub.accessType === 'free_trial' && (
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                            isExpired ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'
-                          }`}>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                              isExpired ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
                             <Clock className="w-3 h-3" /> {isExpired ? 'Prova Scaduta' : 'Prova Gratuita'}
                           </span>
                         )}
@@ -328,7 +321,6 @@ export const SuperAdminPanel: React.FC = () => {
                         </span>
                       </div>
 
-                      {/* Note Interne SuperAdmin */}
                       <div className="pt-1">
                         {editingNoteId === sub.id ? (
                           <div className="flex items-center gap-2 mt-1">
@@ -371,7 +363,6 @@ export const SuperAdminPanel: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Azioni con 1 clic */}
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
                       <button
                         onClick={() => handleGrant5Years(sub)}
