@@ -485,7 +485,10 @@ service cloud.firestore {
       allow get: if (resource != null && resource.data.isPublic == true) ||
                     isDocOwner() ||
                     isSuperAdmin();
-      allow list: if isDocOwner() || isSuperAdmin();
+      // Do NOT check `resource != null` in `allow list` so Firestore's static query analyzer
+      // can prove `where('userId', '==', request.auth.uid)` satisfies the rule.
+      allow list: if (isAuthenticated() && resource.data.userId == request.auth.uid) ||
+                     isSuperAdmin();
 
       allow create: if isAuthenticated() &&
                        uidUnchanged() &&
