@@ -194,10 +194,11 @@ service cloud.firestore {
              validStringLength(data[field], 0, maxLen);
     }
 
-    // Validate HTTP(S) URL format
+    // Validate HTTP(S) URL format using O(1) prefix slicing (avoids regex overhead)
     function isValidUrl(url) {
       return url is string &&
-             (url.matches("^https://.*") || url.matches("^http://.*"));
+             ((url.size() >= 9 && url[0:8] == 'https://') ||
+              (url.size() >= 8 && url[0:7] == 'http://'));
     }
 
     // Validate a required string field that is either empty '' or a bounded http(s) URL
@@ -207,11 +208,16 @@ service cloud.firestore {
              (val == '' || isValidUrl(val));
     }
 
-    // Validate a compressed Base64 image data URI (jpeg, jpg, png, webp) with strict size bound
+    // Validate a compressed Base64 image data URI (jpeg, jpg, png, webp) using O(1) prefix slicing
+    // (avoids Firestore Rules RE2 regex length/execution limits on large Base64 payloads)
     function isValidImageDataUri(val, maxLen) {
       return val is string &&
+             val.size() >= 25 &&
              val.size() <= maxLen &&
-             val.matches("^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$");
+             (val[0:23] == 'data:image/jpeg;base64,' ||
+              val[0:22] == 'data:image/jpg;base64,' ||
+              val[0:22] == 'data:image/png;base64,' ||
+              val[0:23] == 'data:image/webp;base64,');
     }
 
     // Validate a non-empty image URL: bounded http(s) URL (<= 2048 chars) or Base64 image data URI
