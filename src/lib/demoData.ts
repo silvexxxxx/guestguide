@@ -9,6 +9,7 @@ export function getDefaultPropertyData(propertyId: string): Property {
     hostName: 'Marco & Elena',
     hostPhone: '+393331234567',
     hostPhotoUrl: 'https://images.pexels.com/photos/1222271/pexels-photo-1222271.jpeg?auto=compress&cs=tinysrgb&w=400',
+    coverPhotos: [],
     wifiName: 'CasaDelSole_Guest',
     wifiPassword: 'Benvenuto2024!',
     checkinTime: '15:00',

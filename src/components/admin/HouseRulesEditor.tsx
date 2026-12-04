@@ -19,15 +19,35 @@ export function HouseRulesEditor({ rules, onAdd, onDelete }: Props) {
   const [newIcon, setNewIcon] = useState('Info');
   const [newLabels, setNewLabels] = useState<Partial<Record<Lang, string>>>({ it: '' });
   const [editLang, setEditLang] = useState<Lang>('it');
+  const [error, setError] = useState<string | null>(null);
 
   const handleAdd = async () => {
     if (!newLabels.it && !newLabels.en) return;
-    await onAdd({ icon: newIcon, label: newLabels, sortOrder: rules.length });
-    setNewLabels({ it: '' });
+    setError(null);
+    try {
+      await onAdd({ icon: newIcon, label: newLabels, sortOrder: rules.length });
+      setNewLabels({ it: '' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore durante il salvataggio della regola.');
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setError(null);
+    try {
+      await onDelete(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore durante la rimozione della regola.');
+    }
   };
 
   return (
     <div className="space-y-4">
+      {error && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+          {error}
+        </div>
+      )}
       {/* Existing rules */}
       <div className="space-y-2">
         {rules.length === 0 && (
@@ -41,7 +61,7 @@ export function HouseRulesEditor({ rules, onAdd, onDelete }: Props) {
               <Icon className="w-4 h-4 text-rose-500 flex-shrink-0" />
               <span className="text-sm text-gray-700 flex-1">{rule.label.it ?? rule.label.en ?? Object.values(rule.label)[0] ?? ''}</span>
               <button
-                onClick={() => onDelete(rule.id)}
+                onClick={() => handleDelete(rule.id)}
                 className="text-gray-400 hover:text-red-500 transition-colors p-1"
               >
                 <Trash2 className="w-4 h-4" />

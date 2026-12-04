@@ -10,7 +10,9 @@ interface Props {
 }
 
 export function QRPoster({ property, lang, onBack }: Props) {
-  const guideUrl = window.location.href;
+  const guideUrl = property.id
+    ? `${window.location.origin}/?p=${encodeURIComponent(property.id)}`
+    : window.location.href;
 
   return (
     <div className="min-h-screen bg-gray-100">

@@ -11,6 +11,7 @@ export interface Property {
   hostName: string;
   hostPhone: string;
   hostPhotoUrl: string;
+  coverPhotos?: string[];
   wifiName: string;
   wifiPassword: string;
   checkinTime: string;

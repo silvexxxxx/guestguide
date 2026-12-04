@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { Phone, MessageCircle, User } from 'lucide-react';
 import { tr, ml, type Lang } from '@/lib/i18n';
 import type { Property } from '@/types';
@@ -6,6 +7,11 @@ interface Props { property: Property; lang: Lang; }
 
 export function WelcomeSection({ property, lang }: Props) {
   const welcomeText = ml(property.welcomeText, lang);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [property.hostPhotoUrl]);
 
   return (
     <section className="bg-white rounded-2xl shadow-sm border border-sky-100 overflow-hidden print:shadow-none print:border-gray-300">
@@ -16,10 +22,11 @@ export function WelcomeSection({ property, lang }: Props) {
       <div className="p-6">
         <div className="flex flex-col sm:flex-row items-center gap-5">
           <div className="flex-shrink-0">
-            {property.hostPhotoUrl ? (
+            {property.hostPhotoUrl && !imgError ? (
               <img
                 src={property.hostPhotoUrl}
                 alt={property.hostName}
+                onError={() => setImgError(true)}
                 className="w-20 h-20 rounded-full object-cover border-4 border-sky-100 shadow"
               />
             ) : (

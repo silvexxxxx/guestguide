@@ -9,8 +9,15 @@ import {
 import { firestore, isFirebaseConfigured } from './firebase';
 import type { Property, HouseRule, LocalPlace } from '@/types';
 import { getDefaultPropertyData, getDefaultRulesData, getDefaultPlacesData } from './demoData';
+import { MAX_COVER_PHOTOS } from './imageUtils';
 
 export function mapFirestoreToProperty(id: string, data: Record<string, unknown>): Property {
+  const rawCoverPhotos = Array.isArray(data.coverPhotos)
+    ? (data.coverPhotos as unknown[])
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .slice(0, MAX_COVER_PHOTOS)
+    : [];
+
   return {
     id,
     userId: (data.userId as string) || undefined,
@@ -20,6 +27,7 @@ export function mapFirestoreToProperty(id: string, data: Record<string, unknown>
     hostName: (data.hostName as string) || '',
     hostPhone: (data.hostPhone as string) || '',
     hostPhotoUrl: (data.hostPhotoUrl as string) || '',
+    coverPhotos: rawCoverPhotos,
     wifiName: (data.wifiName as string) || '',
     wifiPassword: (data.wifiPassword as string) || '',
     checkinTime: (data.checkinTime as string) || '15:00',
@@ -36,11 +44,17 @@ export function mapFirestoreToProperty(id: string, data: Record<string, unknown>
 
 export function buildPropertyUpdatePayload(prop: Partial<Property>): UpdateData<DocumentData> {
   const payload: UpdateData<DocumentData> = {};
-  if (prop.name !== undefined) payload.name = prop.name;
+  if (prop.name !== undefined) payload.name = prop.name.trim();
   if (prop.description !== undefined) payload.description = prop.description;
   if (prop.hostName !== undefined) payload.hostName = prop.hostName;
   if (prop.hostPhone !== undefined) payload.hostPhone = prop.hostPhone;
-  if (prop.hostPhotoUrl !== undefined) payload.hostPhotoUrl = prop.hostPhotoUrl;
+  if (prop.hostPhotoUrl !== undefined) payload.hostPhotoUrl = prop.hostPhotoUrl.trim();
+  if (prop.coverPhotos !== undefined) {
+    payload.coverPhotos = prop.coverPhotos
+      .map((u) => u.trim())
+      .filter((u) => u.length > 0)
+      .slice(0, MAX_COVER_PHOTOS);
+  }
   if (prop.wifiName !== undefined) payload.wifiName = prop.wifiName;
   if (prop.wifiPassword !== undefined) payload.wifiPassword = prop.wifiPassword;
   if (prop.checkinTime !== undefined) payload.checkinTime = prop.checkinTime;
@@ -84,6 +98,7 @@ export async function seedInitialPropertyForUser(userId: string): Promise<Proper
       hostName: defaultData.hostName,
       hostPhone: defaultData.hostPhone,
       hostPhotoUrl: defaultData.hostPhotoUrl,
+      coverPhotos: [],
       wifiName: defaultData.wifiName,
       wifiPassword: defaultData.wifiPassword,
       checkinTime: defaultData.checkinTime,
@@ -140,6 +155,6 @@ export async function seedInitialPropertyForUser(userId: string): Promise<Proper
     return mapFirestoreToProperty(propertyId, propertyDoc);
   } catch (err) {
     console.error('Eccezione durante seed proprietà Firestore:', err);
-    return null;
+    throw err;
   }
 }

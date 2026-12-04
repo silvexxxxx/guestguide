@@ -1,14 +1,30 @@
 import { useState } from 'react';
 import {
-  Settings, MapPin, ShieldCheck, BarChart2, Eye, Sparkles, ChevronRight, Menu, X,
-  Crown, LogOut, Clock, CheckCircle2, User
+  Settings,
+  MapPin,
+  ShieldCheck,
+  BarChart2,
+  Eye,
+  Sparkles,
+  ChevronRight,
+  Menu,
+  X,
+  Crown,
+  LogOut,
+  Clock,
+  CheckCircle2,
+  Share2,
+  Check,
+  Cloud,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { PropertyEditor } from './PropertyEditor';
 import { HouseRulesEditor } from './HouseRulesEditor';
 import { LocalPlacesEditor } from './LocalPlacesEditor';
 import { FinanceDashboard } from './FinanceDashboard';
 import { SuperAdminPanel } from './SuperAdminPanel';
-import { loadDemoData } from '@/lib/demoData';
+import { getDefaultPropertyData, loadDemoData } from '@/lib/demoData';
 import { useTransactions } from '@/hooks/useProperty';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Property, HouseRule, LocalPlace } from '@/types';
@@ -19,6 +35,7 @@ interface Props {
   property: Property;
   houseRules: HouseRule[];
   localPlaces: LocalPlace[];
+  syncError?: string | null;
   onSaveProperty: (updates: Partial<Property>) => Promise<void>;
   onAddRule: (rule: Omit<HouseRule, 'id' | 'propertyId'>) => Promise<void>;
   onDeleteRule: (id: string) => Promise<void>;
@@ -29,15 +46,27 @@ interface Props {
 }
 
 export function AdminPanel({
-  property, houseRules, localPlaces,
-  onSaveProperty, onAddRule, onDeleteRule,
-  onAddPlace, onDeletePlace, onReload, onGuestView,
+  property,
+  houseRules,
+  localPlaces,
+  syncError,
+  onSaveProperty,
+  onAddRule,
+  onDeleteRule,
+  onAddPlace,
+  onDeletePlace,
+  onReload,
+  onGuestView,
 }: Props) {
   const { user, subscription, isSuperAdmin, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<Tab>('property');
   const [loadingDemo, setLoadingDemo] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [copiedGuestLink, setCopiedGuestLink] = useState(false);
   const { transactions, addTransaction, deleteTransaction } = useTransactions(property.id);
+
+  const isCloudLinked = Boolean(user && property.userId === user.uid);
+  const publicGuestUrl = `${window.location.origin}/?p=${encodeURIComponent(property.id)}`;
 
   const tabs: { id: Tab; label: string; icon: React.ElementType; badge?: string }[] = [
     { id: 'property', label: 'Proprietà', icon: Settings },
@@ -50,12 +79,53 @@ export function AdminPanel({
     tabs.push({ id: 'superadmin', label: 'SuperAdmin', icon: Crown, badge: 'PRO' });
   }
 
+  const handleCopyGuestLink = async () => {
+    try {
+      await navigator.clipboard.writeText(publicGuestUrl);
+      setCopiedGuestLink(true);
+      setTimeout(() => setCopiedGuestLink(false), 2500);
+    } catch {
+      window.prompt('Copia il link pubblico della tua guida ospiti:', publicGuestUrl);
+    }
+  };
+
   const handleLoadDemo = async () => {
-    if (!confirm('Caricare i dati demo? Sovrascriverà i dati esistenti.')) return;
+    if (!confirm('Caricare i dati demo? Sovrascriverà i testi e le impostazioni attuali.')) return;
     setLoadingDemo(true);
-    await loadDemoData(property.id);
-    onReload();
-    setLoadingDemo(false);
+    try {
+      if (isCloudLinked) {
+        const demo = getDefaultPropertyData(property.id);
+        await onSaveProperty({
+          name: demo.name,
+          description: demo.description,
+          hostName: demo.hostName,
+          hostPhone: demo.hostPhone,
+          hostPhotoUrl: demo.hostPhotoUrl,
+          coverPhotos: [],
+          wifiName: demo.wifiName,
+          wifiPassword: demo.wifiPassword,
+          checkinTime: demo.checkinTime,
+          checkoutTime: demo.checkoutTime,
+          checkinInstructions: demo.checkinInstructions,
+          checkoutInstructions: demo.checkoutInstructions,
+          welcomeText: demo.welcomeText,
+          address: demo.address,
+          city: demo.city,
+        });
+      } else {
+        await loadDemoData(property.id);
+        onReload();
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Errore durante il caricamento dei dati demo.');
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    onGuestView();
   };
 
   // Calcolo giorni rimanenti prova
@@ -69,15 +139,22 @@ export function AdminPanel({
     <div className="min-h-screen bg-gray-50">
       {/* Top bar */}
       <header className="bg-white shadow-xs border-b border-gray-200 sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 py-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-600 to-amber-500 flex items-center justify-center text-white shadow-xs">
+        <div className="max-w-6xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-600 to-amber-500 flex items-center justify-center text-white shadow-xs shrink-0">
               <BarChart2 className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="font-bold text-gray-800 text-sm leading-none">Pannello Host</h1>
-                
+
+                {/* Badge Stato Cloud */}
+                {isCloudLinked && !syncError && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                    <Cloud className="w-2.5 h-2.5" /> Cloud
+                  </span>
+                )}
+
                 {/* Badge Stato Abbonamento */}
                 {subscription?.accessType === 'lifetime' && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-amber-600 text-white text-[10px] font-bold shadow-xs">
@@ -100,13 +177,13 @@ export function AdminPanel({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-gray-400 leading-none mt-1">
+              <p className="text-xs text-gray-400 leading-none mt-1 truncate">
                 {property.name} {user?.email && `• ${user.email}`}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {isSuperAdmin && (
               <button
                 onClick={() => setActiveTab('superadmin')}
@@ -117,14 +194,29 @@ export function AdminPanel({
                 }`}
               >
                 <Crown className="w-3.5 h-3.5 text-amber-500" />
-                <span>SuperAdmin</span>
+                <span className="hidden md:inline">SuperAdmin</span>
+              </button>
+            )}
+
+            {isCloudLinked && (
+              <button
+                onClick={handleCopyGuestLink}
+                title="Copia link pubblico da inviare agli ospiti"
+                className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                  copiedGuestLink
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                    : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border-sky-200'
+                }`}
+              >
+                {copiedGuestLink ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{copiedGuestLink ? 'Link copiato!' : 'Link Ospiti'}</span>
               </button>
             )}
 
             <button
               onClick={handleLoadDemo}
               disabled={loadingDemo}
-              className="hidden md:flex items-center gap-1.5 text-xs text-amber-700 border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-lg px-2.5 py-1.5 transition-colors disabled:opacity-50"
+              className="hidden lg:flex items-center gap-1.5 text-xs text-amber-700 border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-lg px-2.5 py-1.5 transition-colors disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />
               {loadingDemo ? 'Caricamento...' : 'Demo'}
@@ -140,7 +232,7 @@ export function AdminPanel({
 
             {user && (
               <button
-                onClick={() => signOut()}
+                onClick={handleSignOut}
                 title="Disconnetti account"
                 className="flex items-center gap-1 text-gray-500 hover:text-red-600 hover:bg-red-50 text-xs px-2.5 py-1.5 rounded-lg transition-colors border border-gray-200 cursor-pointer"
               >
@@ -149,7 +241,7 @@ export function AdminPanel({
               </button>
             )}
 
-            <button onClick={() => setMobileMenuOpen(v => !v)} className="sm:hidden p-1.5">
+            <button onClick={() => setMobileMenuOpen((v) => !v)} className="sm:hidden p-1.5">
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
@@ -158,9 +250,13 @@ export function AdminPanel({
 
       <div className="max-w-6xl mx-auto flex">
         {/* Sidebar */}
-        <aside className={`${mobileMenuOpen ? 'block' : 'hidden'} sm:block w-full sm:w-56 bg-white border-r border-gray-100 min-h-[calc(100vh-57px)] p-3`}>
+        <aside
+          className={`${
+            mobileMenuOpen ? 'block' : 'hidden'
+          } sm:block w-full sm:w-56 bg-white border-r border-gray-100 min-h-[calc(100vh-57px)] p-3`}
+        >
           <nav className="space-y-1">
-            {tabs.map(tab => {
+            {tabs.map((tab) => {
               const Icon = tab.icon;
               const isSelected = activeTab === tab.id;
               const isSuper = tab.id === 'superadmin';
@@ -168,7 +264,10 @@ export function AdminPanel({
               return (
                 <button
                   key={tab.id}
-                  onClick={() => { setActiveTab(tab.id); setMobileMenuOpen(false); }}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setMobileMenuOpen(false);
+                  }}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
                     isSelected
                       ? isSuper
@@ -180,7 +279,11 @@ export function AdminPanel({
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
-                    <Icon className={`w-4 h-4 ${isSuper ? (isSelected ? 'text-amber-300' : 'text-purple-600') : ''}`} />
+                    <Icon
+                      className={`w-4 h-4 ${
+                        isSuper ? (isSelected ? 'text-amber-300' : 'text-purple-600') : ''
+                      }`}
+                    />
                     {tab.label}
                   </span>
                   {tab.badge && (
@@ -207,35 +310,77 @@ export function AdminPanel({
         </aside>
 
         {/* Main content */}
-        <main className="flex-1 p-4 sm:p-6">
+        <main className="flex-1 p-4 sm:p-6 space-y-4">
+          {syncError && (
+            <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-red-800 text-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-red-600 mt-0.5" />
+                <div>
+                  <p className="font-bold">Problema di sincronizzazione Cloud</p>
+                  <p className="mt-0.5">{syncError}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onReload}
+                className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white font-semibold px-3 py-1.5 rounded-xl shrink-0 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Riprova sync
+              </button>
+            </div>
+          )}
+
+          {!user && (
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-2.5 text-amber-900 text-xs">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+              <div>
+                <p className="font-bold">Modalità solo locale</p>
+                <p className="mt-0.5">
+                  Non sei connesso con Email e Password: le modifiche restano solo su questo browser. Esci e accedi con il tuo account per salvarle nel cloud.
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="bg-white rounded-2xl border border-gray-100 shadow-xs p-5 sm:p-6">
             {activeTab === 'property' && (
               <>
-                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2"><Settings className="w-4 h-4 text-amber-600" /> Impostazioni Proprietà</h2>
-                <PropertyEditor property={property} onSave={onSaveProperty} />
+                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-amber-600" /> Impostazioni Proprietà
+                </h2>
+                <PropertyEditor key={property.id} property={property} onSave={onSaveProperty} />
               </>
             )}
             {activeTab === 'rules' && (
               <>
-                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-rose-500" /> Regole della Casa</h2>
+                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-rose-500" /> Regole della Casa
+                </h2>
                 <HouseRulesEditor rules={houseRules} onAdd={onAddRule} onDelete={onDeleteRule} />
               </>
             )}
             {activeTab === 'places' && (
               <>
-                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2"><MapPin className="w-4 h-4 text-purple-600" /> Luoghi Consigliati</h2>
+                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-purple-600" /> Luoghi Consigliati
+                </h2>
                 <LocalPlacesEditor places={localPlaces} onAdd={onAddPlace} onDelete={onDeletePlace} />
               </>
             )}
             {activeTab === 'finance' && (
               <>
-                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2"><BarChart2 className="w-4 h-4 text-green-600" /> Entrate & Uscite</h2>
-                <FinanceDashboard transactions={transactions} onAdd={addTransaction} onDelete={deleteTransaction} />
+                <h2 className="text-base font-bold text-gray-800 mb-5 flex items-center gap-2">
+                  <BarChart2 className="w-4 h-4 text-green-600" /> Entrate & Uscite
+                </h2>
+                <FinanceDashboard
+                  transactions={transactions}
+                  onAdd={addTransaction}
+                  onDelete={deleteTransaction}
+                />
               </>
             )}
-            {activeTab === 'superadmin' && isSuperAdmin && (
-              <SuperAdminPanel />
-            )}
+            {activeTab === 'superadmin' && isSuperAdmin && <SuperAdminPanel />}
           </div>
         </main>
       </div>

@@ -40,6 +40,7 @@ export function FinanceDashboard({ transactions, onAdd, onDelete }: Props) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyTx());
   const [filter, setFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [error, setError] = useState<string | null>(null);
 
   const totalIncome = useMemo(() => transactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0), [transactions]);
   const totalExpense = useMemo(() => transactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0), [transactions]);
@@ -66,9 +67,23 @@ export function FinanceDashboard({ transactions, onAdd, onDelete }: Props) {
 
   const handleAdd = async () => {
     if (!form.description || form.amount <= 0) return;
-    await onAdd(form);
-    setForm(emptyTx());
-    setShowForm(false);
+    setError(null);
+    try {
+      await onAdd(form);
+      setForm(emptyTx());
+      setShowForm(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore durante il salvataggio della transazione.');
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setError(null);
+    try {
+      await onDelete(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore durante la rimozione della transazione.');
+    }
   };
 
   const exportCSV = () => {
@@ -101,6 +116,11 @@ export function FinanceDashboard({ transactions, onAdd, onDelete }: Props) {
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+          {error}
+        </div>
+      )}
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KPICard label="Entrate Totali" value={fmt(totalIncome)} icon={TrendingUp} color="bg-green-500 text-white" />
@@ -245,7 +265,7 @@ export function FinanceDashboard({ transactions, onAdd, onDelete }: Props) {
             <span className={`font-bold text-sm flex-shrink-0 ${tx.type === 'income' ? 'text-green-600' : 'text-red-500'}`}>
               {tx.type === 'income' ? '+' : '-'}€{tx.amount.toFixed(2)}
             </span>
-            <button onClick={() => onDelete(tx.id)} className="text-gray-300 hover:text-red-400 transition-colors p-1">
+            <button onClick={() => handleDelete(tx.id)} className="text-gray-300 hover:text-red-400 transition-colors p-1">
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>

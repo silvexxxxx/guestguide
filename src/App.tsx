@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Loader, Lock, X, KeyRound, Sparkles } from 'lucide-react';
+import { Loader, X, KeyRound } from 'lucide-react';
 import { GuestGuide } from '@/components/guest/GuestGuide';
 import { AdminPanel } from '@/components/admin/AdminPanel';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PWAInstallButton } from '@/components/common/PWAInstallButton';
 import { useProperty } from '@/hooks/useProperty';
 import { useAuth } from '@/contexts/AuthContext';
+import { isFirebaseConfigured } from '@/lib/firebase';
 
 type View = 'guest' | 'admin';
 
@@ -16,21 +17,28 @@ export default function App() {
   const [enteredPin, setEnteredPin] = useState('');
   const [pinError, setPinError] = useState(false);
 
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
 
   const {
-    property, houseRules, localPlaces, loading,
-    saveProperty, addRule, updateRule, deleteRule,
-    addPlace, updatePlace, deletePlace, reload,
+    property,
+    houseRules,
+    localPlaces,
+    loading,
+    cloudSyncing,
+    syncError,
+    saveProperty,
+    addRule,
+    deleteRule,
+    addPlace,
+    deletePlace,
+    reload,
   } = useProperty();
 
   // Quando si clicca "Admin" dalla vista ospite:
   const handleAdminTrigger = () => {
     if (user) {
-      // Se già loggato con l'account Host, entra diretto
       setView('admin');
     } else {
-      // Se non è loggato, apre direttamente il Login Host (Email/Password)
       setShowAuthModal(true);
     }
   };
@@ -59,6 +67,18 @@ export default function App() {
     );
   }
 
+  // Attendi la sincronizzazione Cloud prima di montare AdminPanel (evita di modificare la cache demo locale)
+  if (view === 'admin' && (authLoading || (user && cloudSyncing))) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-amber-700">
+          <Loader className="w-8 h-8 animate-spin" />
+          <p className="text-sm font-medium">Sincronizzazione della tua guida dal cloud...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (view === 'admin') {
     return (
       <>
@@ -66,6 +86,7 @@ export default function App() {
           property={property}
           houseRules={houseRules}
           localPlaces={localPlaces}
+          syncError={syncError}
           onSaveProperty={saveProperty}
           onAddRule={addRule}
           onDeleteRule={deleteRule}
@@ -88,7 +109,7 @@ export default function App() {
         onAdminClick={handleAdminTrigger}
       />
 
-      {/* Modal Autenticazione Host Cloud (Predefinito al clic su Admin) */}
+      {/* Modal Autenticazione Host Cloud (Email/Password immediato, senza verifica email) */}
       <AuthModal
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}
@@ -96,13 +117,17 @@ export default function App() {
           setShowAuthModal(false);
           setView('admin');
         }}
-        onUsePin={() => {
-          setShowAuthModal(false);
-          setShowPinModal(true);
-        }}
+        onUsePin={
+          !isFirebaseConfigured
+            ? () => {
+                setShowAuthModal(false);
+                setShowPinModal(true);
+              }
+            : undefined
+        }
       />
 
-      {/* Modal PIN Rapido (Opzionale di emergenza) */}
+      {/* Modal PIN Rapido (Solo fallback offline senza Firebase configurato) */}
       {showPinModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl relative border border-amber-100 animate-in zoom-in-95 duration-150">

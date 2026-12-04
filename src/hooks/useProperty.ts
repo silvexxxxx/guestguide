@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   setDoc,
   updateDoc,
@@ -20,25 +21,146 @@ import {
   buildPropertyUpdatePayload,
   seedInitialPropertyForUser,
 } from '@/lib/firebaseService';
+import {
+  HOST_PHOTO_MAX_LENGTH,
+  COVER_PHOTO_MAX_LENGTH,
+  MAX_COVER_PHOTOS,
+  isValidHttpUrl,
+  isValidImageValue,
+} from '@/lib/imageUtils';
 import type { Property, HouseRule, LocalPlace, Transaction } from '@/types';
 
+function formatFirestoreError(err: unknown): string {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const msg = err instanceof Error ? err.message : '';
+
+  if (code.includes('permission-denied') || msg.includes('permission-denied') || msg.includes('PERMISSION_DENIED')) {
+    return 'Salvataggio rifiutato dal server (permessi o formato dati non valido). Verifica di aver effettuato l\'accesso e che foto/link siano validi.';
+  }
+  if (code.includes('not-found') || msg.includes('No document to update')) {
+    return 'Proprietà non ancora sincronizzata sul cloud. Ricarica la pagina e riprova.';
+  }
+  if (code.includes('unavailable') || msg.includes('offline') || msg.includes('network')) {
+    return 'Connessione al cloud non disponibile. Controlla Internet e riprova.';
+  }
+  if (code.includes('resource-exhausted') || code.includes('invalid-argument') || msg.includes('exceeds the maximum')) {
+    return 'I dati o le foto superano la dimensione massima consentita. Prova a rimuovere una foto o usarne una più leggera.';
+  }
+  return msg || 'Errore imprevisto durante il salvataggio sul cloud. Riprova.';
+}
+
+async function fetchSubcollections(propertyId: string): Promise<{
+  rules: HouseRule[];
+  places: LocalPlace[];
+}> {
+  const rulesQuery = query(
+    collection(firestore, 'properties', propertyId, 'house_rules'),
+    orderBy('sortOrder', 'asc')
+  );
+  const rulesSnap = await getDocs(rulesQuery);
+  const rules: HouseRule[] = rulesSnap.docs.map((d) => {
+    const r = d.data();
+    return {
+      id: d.id,
+      propertyId,
+      icon: (r.icon as string) || 'Shield',
+      label: (r.label as HouseRule['label']) || {},
+      sortOrder: Number(r.sortOrder ?? 0),
+    };
+  });
+
+  const placesQuery = query(
+    collection(firestore, 'properties', propertyId, 'local_places'),
+    orderBy('sortOrder', 'asc')
+  );
+  const placesSnap = await getDocs(placesQuery);
+  const places: LocalPlace[] = placesSnap.docs.map((d) => {
+    const p = d.data();
+    return {
+      id: d.id,
+      propertyId,
+      category: p.category as LocalPlace['category'],
+      name: (p.name as string) || '',
+      address: (p.address as string) || '',
+      description: (p.description as LocalPlace['description']) || {},
+      mapsUrl: (p.mapsUrl as string) || '',
+      phone: (p.phone as string) || '',
+      sortOrder: Number(p.sortOrder ?? 0),
+    };
+  });
+
+  return { rules, places };
+}
+
 export function useProperty() {
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [property, setProperty] = useState<Property | null>(null);
   const [houseRules, setHouseRules] = useState<HouseRule[]>([]);
   const [localPlaces, setLocalPlaces] = useState<LocalPlace[]>([]);
   const [loading, setLoading] = useState(true);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [isPublicGuestView, setIsPublicGuestView] = useState(false);
 
   const load = useCallback(async () => {
-    // 1. CARICAMENTO IMMEDIATO DA CACHE LOCALE (0 ms)
+    const params = new URLSearchParams(window.location.search);
+    const publicPropertyId = params.get('p')?.trim() || null;
+    const publicSlug = params.get('guide')?.trim() || null;
+
+    // 1. MODALITÀ LINK PUBBLICO OSPITE (/?p=<propertyId> o /?guide=<slug>)
+    if ((publicPropertyId || publicSlug) && isFirebaseConfigured) {
+      setCloudSyncing(true);
+      setSyncError(null);
+      try {
+        let publicProp: Property | null = null;
+
+        if (publicPropertyId) {
+          const snap = await getDoc(doc(firestore, 'properties', publicPropertyId));
+          if (snap.exists()) {
+            const data = snap.data();
+            if (data.isPublic === true || (user && data.userId === user.uid)) {
+              publicProp = mapFirestoreToProperty(snap.id, data);
+            }
+          }
+        } else if (publicSlug) {
+          const slugQuery = query(
+            collection(firestore, 'properties'),
+            where('slug', '==', publicSlug),
+            where('isPublic', '==', true)
+          );
+          const slugSnap = await getDocs(slugQuery);
+          if (!slugSnap.empty) {
+            const first = slugSnap.docs[0];
+            publicProp = mapFirestoreToProperty(first.id, first.data());
+          }
+        }
+
+        if (publicProp) {
+          const { rules, places } = await fetchSubcollections(publicProp.id);
+          setProperty(publicProp);
+          setHouseRules(rules);
+          setLocalPlaces(places);
+          setIsPublicGuestView(!user || publicProp.userId !== user.uid);
+          setLoading(false);
+          setCloudSyncing(false);
+          return;
+        }
+      } catch (pubErr) {
+        console.warn('Errore caricamento guida pubblica da Firestore:', pubErr);
+      }
+    }
+
+    setIsPublicGuestView(false);
+
+    // 2. CARICAMENTO RAPIDO DA CACHE LOCALE (per mostrare subito la UI mentre Auth/Cloud risolvono)
     try {
       const cached = await getOrCreateProperty();
       if (cached) {
-        setProperty(cached);
+        setProperty((prev) => prev ?? cached);
         const rules = await db.houseRules.where('propertyId').equals(cached.id).sortBy('sortOrder');
-        setHouseRules(rules);
+        setHouseRules((prev) => (prev.length > 0 ? prev : rules));
         const places = await db.localPlaces.where('propertyId').equals(cached.id).sortBy('sortOrder');
-        setLocalPlaces(places);
+        setLocalPlaces((prev) => (prev.length > 0 ? prev : places));
       }
     } catch (cacheErr) {
       console.warn('Avviso lettura cache locale:', cacheErr);
@@ -46,8 +168,16 @@ export function useProperty() {
       setLoading(false);
     }
 
-    // 2. SINCRONIZZAZIONE ASINCRONA IN BACKGROUND CON FIRESTORE CLOUD (con timeout 8s)
+    // Attendi che Firebase Auth termini il controllo sessione prima di decidere se sincronizzare dal cloud
+    if (authLoading) {
+      setCloudSyncing(true);
+      return;
+    }
+
+    // 3. SINCRONIZZAZIONE CLOUD FIRESTORE PER L'HOST AUTENTICATO
     if (user && isFirebaseConfigured) {
+      setCloudSyncing(true);
+      setSyncError(null);
       try {
         const cloudSyncPromise = async () => {
           const propsQuery = query(
@@ -70,70 +200,46 @@ export function useProperty() {
             currentProp = await seedInitialPropertyForUser(user.uid);
           }
 
-          if (currentProp) {
-            setProperty(currentProp);
-            await db.properties.put(currentProp);
+          if (!currentProp) {
+            throw new Error('Impossibile creare o caricare la proprietà sul cloud.');
+          }
 
-            // Carica Regole dalla subcollection
-            const rulesQuery = query(
-              collection(firestore, 'properties', currentProp.id, 'house_rules'),
-              orderBy('sortOrder', 'asc')
-            );
-            const rulesSnap = await getDocs(rulesQuery);
-            const mappedRules: HouseRule[] = rulesSnap.docs.map((d) => {
-              const r = d.data();
-              return {
-                id: d.id,
-                propertyId: currentProp!.id,
-                icon: (r.icon as string) || 'Shield',
-                label: (r.label as HouseRule['label']) || {},
-                sortOrder: Number(r.sortOrder ?? 0),
-              };
-            });
-            setHouseRules(mappedRules);
-            await db.houseRules.where('propertyId').equals(currentProp.id).delete();
-            if (mappedRules.length > 0) {
-              await db.houseRules.bulkPut(mappedRules);
-            }
+          // Sostituisci completamente la cache locale per evitare duplicati tra UUID demo e UUID cloud
+          await db.properties.clear();
+          await db.properties.put(currentProp);
+          setProperty(currentProp);
 
-            // Carica Luoghi Consigliati dalla subcollection
-            const placesQuery = query(
-              collection(firestore, 'properties', currentProp.id, 'local_places'),
-              orderBy('sortOrder', 'asc')
-            );
-            const placesSnap = await getDocs(placesQuery);
-            const mappedPlaces: LocalPlace[] = placesSnap.docs.map((d) => {
-              const p = d.data();
-              return {
-                id: d.id,
-                propertyId: currentProp!.id,
-                category: p.category as LocalPlace['category'],
-                name: (p.name as string) || '',
-                address: (p.address as string) || '',
-                description: (p.description as LocalPlace['description']) || {},
-                mapsUrl: (p.mapsUrl as string) || '',
-                phone: (p.phone as string) || '',
-                sortOrder: Number(p.sortOrder ?? 0),
-              };
-            });
-            setLocalPlaces(mappedPlaces);
-            await db.localPlaces.where('propertyId').equals(currentProp.id).delete();
-            if (mappedPlaces.length > 0) {
-              await db.localPlaces.bulkPut(mappedPlaces);
-            }
+          const { rules: mappedRules, places: mappedPlaces } = await fetchSubcollections(currentProp.id);
+
+          setHouseRules(mappedRules);
+          await db.houseRules.clear();
+          if (mappedRules.length > 0) {
+            await db.houseRules.bulkPut(mappedRules);
+          }
+
+          setLocalPlaces(mappedPlaces);
+          await db.localPlaces.clear();
+          if (mappedPlaces.length > 0) {
+            await db.localPlaces.bulkPut(mappedPlaces);
           }
         };
 
         const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('Cloud sync timeout')), 8000)
+          setTimeout(() => reject(new Error('Timeout sincronizzazione cloud (12s). Controlla la connessione Internet.')), 12000)
         );
 
         await Promise.race([cloudSyncPromise(), timeoutPromise]);
       } catch (cloudErr) {
-        console.warn('Sincronizzazione Firestore in background completata con fallback locale:', cloudErr);
+        console.error('Errore sincronizzazione Firestore:', cloudErr);
+        setSyncError(formatFirestoreError(cloudErr));
+      } finally {
+        setCloudSyncing(false);
       }
+    } else {
+      setCloudSyncing(false);
+      setSyncError(null);
     }
-  }, [user]);
+  }, [user, authLoading]);
 
   useEffect(() => {
     load();
@@ -141,30 +247,86 @@ export function useProperty() {
 
   const saveProperty = useCallback(
     async (updates: Partial<Property>) => {
-      if (!property) return;
-      const updated = { ...property, ...updates };
+      if (!property) {
+        throw new Error('Nessuna proprietà caricata.');
+      }
+
+      // Non permettere mai a form/updates di sovrascrivere campi immutabili (id, userId, slug)
+      const safeUpdates: Partial<Property> = { ...updates };
+      delete safeUpdates.id;
+      delete safeUpdates.userId;
+      delete safeUpdates.slug;
+
+      const nextName = (safeUpdates.name !== undefined ? safeUpdates.name : property.name).trim();
+      if (!nextName) {
+        throw new Error('Il Nome Proprietà è obbligatorio.');
+      }
+
+      const nextHostPhotoUrl = (
+        safeUpdates.hostPhotoUrl !== undefined ? safeUpdates.hostPhotoUrl : property.hostPhotoUrl
+      ).trim();
+
+      if (!isValidImageValue(nextHostPhotoUrl, HOST_PHOTO_MAX_LENGTH, true)) {
+        throw new Error(
+          'La Foto Host non è valida: scegli una foto dal telefono oppure incolla un link che inizi con https:// (oppure lascia vuoto).'
+        );
+      }
+
+      let nextCoverPhotos = property.coverPhotos ?? [];
+      if (safeUpdates.coverPhotos !== undefined) {
+        nextCoverPhotos = safeUpdates.coverPhotos
+          .map((u) => u.trim())
+          .filter((u) => u.length > 0)
+          .slice(0, MAX_COVER_PHOTOS);
+
+        for (const photo of nextCoverPhotos) {
+          if (!isValidImageValue(photo, COVER_PHOTO_MAX_LENGTH, false)) {
+            throw new Error('Una delle foto della struttura non è valida o è troppo pesante. Riprova a caricarla.');
+          }
+        }
+      }
+
+      const normalizedUpdates: Partial<Property> = {
+        ...safeUpdates,
+        name: nextName,
+        hostPhotoUrl: nextHostPhotoUrl,
+        ...(safeUpdates.coverPhotos !== undefined ? { coverPhotos: nextCoverPhotos } : {}),
+      };
+
+      const updated: Property = { ...property, ...normalizedUpdates };
 
       if (user && isFirebaseConfigured) {
+        if (property.userId !== user.uid) {
+          throw new Error(
+            'Sincronizzazione cloud non completata. Clicca su "Ricarica dal Cloud" o aggiorna la pagina prima di salvare.'
+          );
+        }
+
         try {
-          const payload = buildPropertyUpdatePayload(updates);
+          const payload = buildPropertyUpdatePayload(normalizedUpdates);
           await updateDoc(doc(firestore, 'properties', property.id), payload);
         } catch (err) {
           console.error('Errore salvataggio proprietà su Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
       await db.properties.put(updated);
       setProperty(updated);
+      setSyncError(null);
     },
     [property, user]
   );
 
   const addRule = useCallback(
     async (rule: Omit<HouseRule, 'id' | 'propertyId'>) => {
-      if (!property) return;
+      if (!property) throw new Error('Nessuna proprietà caricata.');
       const newRule: HouseRule = { ...rule, id: crypto.randomUUID(), propertyId: property.id };
 
       if (user && isFirebaseConfigured) {
+        if (property.userId !== user.uid) {
+          throw new Error('Sincronizzazione cloud non ancora completata. Riprova tra un attimo.');
+        }
         try {
           await setDoc(doc(firestore, 'properties', property.id, 'house_rules', newRule.id), {
             id: newRule.id,
@@ -175,6 +337,7 @@ export function useProperty() {
           });
         } catch (err) {
           console.error('Errore inserimento regola su Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
@@ -187,6 +350,9 @@ export function useProperty() {
   const updateRule = useCallback(
     async (id: string, updates: Partial<HouseRule>) => {
       if (user && isFirebaseConfigured && property) {
+        if (property.userId !== user.uid) {
+          throw new Error('Sincronizzazione cloud non ancora completata.');
+        }
         try {
           const payload: UpdateData<DocumentData> = { propertyId: property.id };
           if (updates.icon !== undefined) payload.icon = updates.icon;
@@ -195,6 +361,7 @@ export function useProperty() {
           await updateDoc(doc(firestore, 'properties', property.id, 'house_rules', id), payload);
         } catch (err) {
           console.error('Errore aggiornamento regola su Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
@@ -207,10 +374,14 @@ export function useProperty() {
   const deleteRule = useCallback(
     async (id: string) => {
       if (user && isFirebaseConfigured && property) {
+        if (property.userId !== user.uid) {
+          throw new Error('Sincronizzazione cloud non ancora completata.');
+        }
         try {
           await deleteDoc(doc(firestore, 'properties', property.id, 'house_rules', id));
         } catch (err) {
           console.error('Errore cancellazione regola su Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
@@ -222,10 +393,25 @@ export function useProperty() {
 
   const addPlace = useCallback(
     async (place: Omit<LocalPlace, 'id' | 'propertyId'>) => {
-      if (!property) return;
-      const newPlace: LocalPlace = { ...place, id: crypto.randomUUID(), propertyId: property.id };
+      if (!property) throw new Error('Nessuna proprietà caricata.');
+
+      const trimmedMapsUrl = (place.mapsUrl || '').trim();
+      if (trimmedMapsUrl && !isValidHttpUrl(trimmedMapsUrl)) {
+        throw new Error('Il link Google Maps deve iniziare con https:// oppure essere lasciato vuoto.');
+      }
+
+      const newPlace: LocalPlace = {
+        ...place,
+        name: place.name.trim(),
+        mapsUrl: trimmedMapsUrl,
+        id: crypto.randomUUID(),
+        propertyId: property.id,
+      };
 
       if (user && isFirebaseConfigured) {
+        if (property.userId !== user.uid) {
+          throw new Error('Sincronizzazione cloud non ancora completata. Riprova tra un attimo.');
+        }
         try {
           await setDoc(doc(firestore, 'properties', property.id, 'local_places', newPlace.id), {
             id: newPlace.id,
@@ -240,6 +426,7 @@ export function useProperty() {
           });
         } catch (err) {
           console.error('Errore inserimento luogo su Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
@@ -251,7 +438,18 @@ export function useProperty() {
 
   const updatePlace = useCallback(
     async (id: string, updates: Partial<LocalPlace>) => {
+      if (updates.mapsUrl !== undefined) {
+        const trimmed = updates.mapsUrl.trim();
+        if (trimmed && !isValidHttpUrl(trimmed)) {
+          throw new Error('Il link Google Maps deve iniziare con https:// oppure essere lasciato vuoto.');
+        }
+        updates = { ...updates, mapsUrl: trimmed };
+      }
+
       if (user && isFirebaseConfigured && property) {
+        if (property.userId !== user.uid) {
+          throw new Error('Sincronizzazione cloud non ancora completata.');
+        }
         try {
           const payload: UpdateData<DocumentData> = { propertyId: property.id };
           if (updates.category !== undefined) payload.category = updates.category;
@@ -264,6 +462,7 @@ export function useProperty() {
           await updateDoc(doc(firestore, 'properties', property.id, 'local_places', id), payload);
         } catch (err) {
           console.error('Errore aggiornamento luogo su Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
@@ -276,10 +475,14 @@ export function useProperty() {
   const deletePlace = useCallback(
     async (id: string) => {
       if (user && isFirebaseConfigured && property) {
+        if (property.userId !== user.uid) {
+          throw new Error('Sincronizzazione cloud non ancora completata.');
+        }
         try {
           await deleteDoc(doc(firestore, 'properties', property.id, 'local_places', id));
         } catch (err) {
           console.error('Errore cancellazione luogo su Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
@@ -294,6 +497,9 @@ export function useProperty() {
     houseRules,
     localPlaces,
     loading,
+    cloudSyncing,
+    syncError,
+    isPublicGuestView,
     saveProperty,
     addRule,
     updateRule,
@@ -359,7 +565,7 @@ export function useTransactions(propertyId: string | undefined) {
 
   const addTransaction = useCallback(
     async (tx: Omit<Transaction, 'id' | 'propertyId'>) => {
-      if (!propertyId) return;
+      if (!propertyId) throw new Error('Nessuna proprietà selezionata.');
       const newTx: Transaction = { ...tx, id: crypto.randomUUID(), propertyId };
 
       if (user && isFirebaseConfigured) {
@@ -370,13 +576,14 @@ export function useTransactions(propertyId: string | undefined) {
             date: newTx.date,
             type: newTx.type,
             category: newTx.category,
-            description: newTx.description,
+            description: newTx.description.trim(),
             amount: Number(newTx.amount),
             notes: newTx.notes || '',
             createdAt: new Date().toISOString(),
           });
         } catch (err) {
           console.error('Errore inserimento transazione Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 
@@ -393,6 +600,7 @@ export function useTransactions(propertyId: string | undefined) {
           await deleteDoc(doc(firestore, 'properties', propertyId, 'transactions', id));
         } catch (err) {
           console.error('Errore eliminazione transazione Firestore:', err);
+          throw new Error(formatFirestoreError(err));
         }
       }
 

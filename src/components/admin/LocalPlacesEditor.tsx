@@ -32,17 +32,37 @@ export function LocalPlacesEditor({ places, onAdd, onDelete }: Props) {
   const [form, setForm] = useState(emptyPlace());
   const [editLang, setEditLang] = useState<Lang>('it');
   const [activeCategory, setActiveCategory] = useState<PlaceCategory>('restaurant');
+  const [error, setError] = useState<string | null>(null);
 
   const handleAdd = async () => {
-    if (!form.name) return;
-    await onAdd({ ...form, category: activeCategory, sortOrder: places.filter(p => p.category === activeCategory).length });
-    setForm(emptyPlace());
+    if (!form.name.trim()) return;
+    setError(null);
+    try {
+      await onAdd({ ...form, category: activeCategory, sortOrder: places.filter(p => p.category === activeCategory).length });
+      setForm(emptyPlace());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore durante il salvataggio del luogo.');
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setError(null);
+    try {
+      await onDelete(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore durante la rimozione del luogo.');
+    }
   };
 
   const filtered = places.filter(p => p.category === activeCategory);
 
   return (
     <div className="space-y-4">
+      {error && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+          {error}
+        </div>
+      )}
       {/* Category tabs */}
       <div className="flex flex-wrap gap-1.5">
         {CATEGORIES.map(cat => (
@@ -75,7 +95,7 @@ export function LocalPlacesEditor({ places, onAdd, onDelete }: Props) {
                 {place.phone && <Phone className="w-3 h-3 text-green-400" />}
               </div>
             </div>
-            <button onClick={() => onDelete(place.id)} className="text-gray-400 hover:text-red-500 transition-colors p-1">
+            <button onClick={() => handleDelete(place.id)} className="text-gray-400 hover:text-red-500 transition-colors p-1">
               <Trash2 className="w-4 h-4" />
             </button>
           </div>

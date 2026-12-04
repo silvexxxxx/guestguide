@@ -41,7 +41,8 @@ rules_version = '2';
 //   - description: string (required, <= 3000 chars)
 //   - hostName: string (required, <= 120 chars)
 //   - hostPhone: string (required, <= 40 chars)
-//   - hostPhotoUrl: string (required, '' or http(s) URL <= 2048 chars)
+//   - hostPhotoUrl: string (required, '' or http(s) URL <= 2048 chars or Base64 image data URI [jpeg/jpg/png/webp] <= 100000 chars)
+//   - coverPhotos: list<string> (optional, 0..4 items; each a non-empty http(s) URL <= 2048 chars or Base64 image data URI [jpeg/jpg/png/webp] <= 180000 chars)
 //   - wifiName: string (required, <= 120 chars)
 //   - wifiPassword: string (required, <= 128 chars)
 //   - checkinTime: string (required, <= 20 chars)
@@ -58,8 +59,8 @@ rules_version = '2';
 //   - createdAt: string (optional, ISO-8601 date string <= 64 chars, immutable once set)
 //   - updatedAt: string (optional, ISO-8601 date string <= 64 chars)
 // Access:
-//   - Read (get, list): public if isPublic == true, or document owner, or SuperAdmin.
-//     (Unauthenticated list queries MUST filter with where('isPublic', '==', true).)
+//   - Get: public if isPublic == true (for /?p={propertyId} guest links), or document owner, or SuperAdmin.
+//   - List: restricted to authenticated document owner (filtered by userId) or SuperAdmin (prevents bulk scraping).
 //   - Create/Update/Delete: authenticated owner only, with full schema validation.
 //
 // Subcollection: properties/{propertyId}/house_rules
@@ -206,6 +207,36 @@ service cloud.firestore {
              (val == '' || isValidUrl(val));
     }
 
+    // Validate a compressed Base64 image data URI (jpeg, jpg, png, webp) with strict size bound
+    function isValidImageDataUri(val, maxLen) {
+      return val is string &&
+             val.size() <= maxLen &&
+             val.matches("^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$");
+    }
+
+    // Validate a non-empty image URL: bounded http(s) URL (<= 2048 chars) or Base64 image data URI
+    function isValidImageUrl(val, maxDataUriLen) {
+      return val is string &&
+             ((val.size() <= 2048 && isValidUrl(val)) ||
+              isValidImageDataUri(val, maxDataUriLen));
+    }
+
+    // Validate an optional image URL string ('' allowed, http(s) URL <= 2048 chars, or Base64 image data URI)
+    function isValidOptionalImageUrl(val, maxDataUriLen) {
+      return val is string &&
+             (val == '' || isValidImageUrl(val, maxDataUriLen));
+    }
+
+    // Validate coverPhotos list (0..4 items; each a non-empty http(s) URL <= 2048 chars or Base64 image <= 180000 chars)
+    function isValidCoverPhotosList(photos) {
+      return photos is list &&
+             photos.size() <= 4 &&
+             (photos.size() < 1 || isValidImageUrl(photos[0], 180000)) &&
+             (photos.size() < 2 || isValidImageUrl(photos[1], 180000)) &&
+             (photos.size() < 3 || isValidImageUrl(photos[2], 180000)) &&
+             (photos.size() < 4 || isValidImageUrl(photos[3], 180000));
+    }
+
     // Validate email format
     function isValidEmail(email) {
       return email is string &&
@@ -316,7 +347,7 @@ service cloud.firestore {
     function isValidProperty(data, propertyId) {
       return hasOnlyAllowedFields([
                'id', 'userId', 'slug', 'name', 'description',
-               'hostName', 'hostPhone', 'hostPhotoUrl',
+               'hostName', 'hostPhone', 'hostPhotoUrl', 'coverPhotos',
                'wifiName', 'wifiPassword',
                'checkinTime', 'checkoutTime',
                'checkinInstructions', 'checkoutInstructions', 'welcomeText',
@@ -339,7 +370,8 @@ service cloud.firestore {
              validStringLength(data.description, 0, 3000) &&
              validStringLength(data.hostName, 0, 120) &&
              validStringLength(data.hostPhone, 0, 40) &&
-             isValidOptionalUrlString(data.hostPhotoUrl, 2048) &&
+             isValidOptionalImageUrl(data.hostPhotoUrl, 100000) &&
+             (!('coverPhotos' in data) || isValidCoverPhotosList(data.coverPhotos)) &&
              validStringLength(data.wifiName, 0, 120) &&
              validStringLength(data.wifiPassword, 0, 128) &&
              validStringLength(data.checkinTime, 0, 20) &&
@@ -440,11 +472,14 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 2. Properties (Public guidebooks readable by guests; private or owned readable by host/SuperAdmin)
+    // 2. Properties (Public guidebooks readable by guests via /?p={propertyId}; private or owned readable by host/SuperAdmin)
     match /properties/{propertyId} {
-      allow read: if resource.data.isPublic == true ||
-                     isDocOwner() ||
-                     isSuperAdmin();
+      // Unauthenticated guests can fetch a single public property by ID (/?p={propertyId}),
+      // while bulk listing is restricted to the authenticated owner (filtered by userId) or SuperAdmin.
+      allow get: if (resource != null && resource.data.isPublic == true) ||
+                    isDocOwner() ||
+                    isSuperAdmin();
+      allow list: if isDocOwner() || isSuperAdmin();
 
       allow create: if isAuthenticated() &&
                        uidUnchanged() &&
