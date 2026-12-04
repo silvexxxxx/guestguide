@@ -181,12 +181,6 @@ service cloud.firestore {
              val.size() <= maxLen;
     }
 
-    // Validate optional string field (when present)
-    function isValidOptionalString(data, field, minLen, maxLen) {
-      return !(field in data) ||
-             validStringLength(data[field], minLen, maxLen);
-    }
-
     // Validate optional nullable string field (omitted, null, or bounded string)
     function isValidOptionalNullableString(data, field, maxLen) {
       return !(field in data) ||
@@ -208,29 +202,21 @@ service cloud.firestore {
              (val == '' || isValidUrl(val));
     }
 
-    // Validate a compressed Base64 image data URI (jpeg, jpg, png, webp) using O(1) prefix slicing
-    // (avoids Firestore Rules RE2 regex length/execution limits on large Base64 payloads)
-    function isValidImageDataUri(val, maxLen) {
-      return val is string &&
-             val.size() >= 25 &&
-             val.size() <= maxLen &&
-             (val[0:23] == 'data:image/jpeg;base64,' ||
-              val[0:22] == 'data:image/jpg;base64,' ||
-              val[0:22] == 'data:image/png;base64,' ||
-              val[0:23] == 'data:image/webp;base64,');
-    }
-
     // Validate a non-empty image URL: bounded http(s) URL (<= 2048 chars) or Base64 image data URI
+    // Uses O(1) prefix slicing with zero nested function calls to stay well under Firestore Rules limits.
     function isValidImageUrl(val, maxDataUriLen) {
-      return val is string &&
-             ((val.size() <= 2048 && isValidUrl(val)) ||
-              isValidImageDataUri(val, maxDataUriLen));
-    }
-
-    // Validate an optional image URL string ('' allowed, http(s) URL <= 2048 chars, or Base64 image data URI)
-    function isValidOptionalImageUrl(val, maxDataUriLen) {
-      return val is string &&
-             (val == '' || isValidImageUrl(val, maxDataUriLen));
+      return val is string && (
+        (val.size() <= 2048 && (
+          (val.size() >= 9 && val[0:8] == 'https://') ||
+          (val.size() >= 8 && val[0:7] == 'http://')
+        )) ||
+        (val.size() >= 25 && val.size() <= maxDataUriLen && (
+          val[0:23] == 'data:image/jpeg;base64,' ||
+          val[0:22] == 'data:image/jpg;base64,' ||
+          val[0:22] == 'data:image/png;base64,' ||
+          val[0:23] == 'data:image/webp;base64,'
+        ))
+      );
     }
 
     // Validate coverPhotos list (0..4 items; each a non-empty http(s) URL <= 2048 chars or Base64 image <= 180000 chars)
@@ -269,15 +255,15 @@ service cloud.firestore {
       return !(field in data) || isValidDateString(data[field]);
     }
 
-    // Validate MultiLang map ({ it?, en?, fr?, es?, de? }) with strict key & length bounds
+    // Validate MultiLang map ({ it?, en?, fr?, es?, de? }) with strict key & length bounds (0 nested function calls)
     function isValidMultiLangMap(m, maxLen) {
       return m is map &&
              m.keys().hasOnly(['it', 'en', 'fr', 'es', 'de']) &&
-             (!('it' in m) || validStringLength(m.it, 0, maxLen)) &&
-             (!('en' in m) || validStringLength(m.en, 0, maxLen)) &&
-             (!('fr' in m) || validStringLength(m.fr, 0, maxLen)) &&
-             (!('es' in m) || validStringLength(m.es, 0, maxLen)) &&
-             (!('de' in m) || validStringLength(m.de, 0, maxLen));
+             (!('it' in m) || (m.it is string && m.it.size() <= maxLen)) &&
+             (!('en' in m) || (m.en is string && m.en.size() <= maxLen)) &&
+             (!('fr' in m) || (m.fr is string && m.fr.size() <= maxLen)) &&
+             (!('es' in m) || (m.es is string && m.es.size() <= maxLen)) &&
+             (!('de' in m) || (m.de is string && m.de.size() <= maxLen));
     }
 
     // Parent property helpers (guard against orphaned subcollection access)
@@ -351,7 +337,7 @@ service cloud.firestore {
     }
 
     function isValidProperty(data, propertyId) {
-      return hasOnlyAllowedFields([
+      return data.keys().hasOnly([
                'id', 'userId', 'slug', 'name', 'description',
                'hostName', 'hostPhone', 'hostPhotoUrl', 'coverPhotos',
                'wifiName', 'wifiPassword',
@@ -360,7 +346,7 @@ service cloud.firestore {
                'address', 'city', 'adminPin', 'isPublic',
                'createdAt', 'updatedAt'
              ]) &&
-             hasRequiredFields([
+             data.keys().hasAll([
                'id', 'userId', 'name', 'description',
                'hostName', 'hostPhone', 'hostPhotoUrl',
                'wifiName', 'wifiPassword',
@@ -368,29 +354,30 @@ service cloud.firestore {
                'checkinInstructions', 'checkoutInstructions', 'welcomeText',
                'address', 'city', 'isPublic'
              ]) &&
-             validStringLength(data.id, 1, 128) &&
+             data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
              data.id == propertyId &&
-             validStringLength(data.userId, 1, 128) &&
-             isValidOptionalString(data, 'slug', 0, 160) &&
-             validStringLength(data.name, 1, 200) &&
-             validStringLength(data.description, 0, 3000) &&
-             validStringLength(data.hostName, 0, 120) &&
-             validStringLength(data.hostPhone, 0, 40) &&
-             isValidOptionalImageUrl(data.hostPhotoUrl, 100000) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (!('slug' in data) || (data.slug is string && data.slug.size() <= 160)) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+             data.description is string && data.description.size() <= 3000 &&
+             data.hostName is string && data.hostName.size() <= 120 &&
+             data.hostPhone is string && data.hostPhone.size() <= 40 &&
+             data.hostPhotoUrl is string &&
+             (data.hostPhotoUrl == '' || isValidImageUrl(data.hostPhotoUrl, 100000)) &&
              (!('coverPhotos' in data) || isValidCoverPhotosList(data.coverPhotos)) &&
-             validStringLength(data.wifiName, 0, 120) &&
-             validStringLength(data.wifiPassword, 0, 128) &&
-             validStringLength(data.checkinTime, 0, 20) &&
-             validStringLength(data.checkoutTime, 0, 20) &&
+             data.wifiName is string && data.wifiName.size() <= 120 &&
+             data.wifiPassword is string && data.wifiPassword.size() <= 128 &&
+             data.checkinTime is string && data.checkinTime.size() <= 20 &&
+             data.checkoutTime is string && data.checkoutTime.size() <= 20 &&
              isValidMultiLangMap(data.checkinInstructions, 3000) &&
              isValidMultiLangMap(data.checkoutInstructions, 3000) &&
              isValidMultiLangMap(data.welcomeText, 3000) &&
-             validStringLength(data.address, 0, 300) &&
-             validStringLength(data.city, 0, 120) &&
-             isValidOptionalString(data, 'adminPin', 0, 16) &&
+             data.address is string && data.address.size() <= 300 &&
+             data.city is string && data.city.size() <= 120 &&
+             (!('adminPin' in data) || (data.adminPin is string && data.adminPin.size() <= 16)) &&
              data.isPublic is bool &&
-             isValidOptionalDateString(data, 'createdAt') &&
-             isValidOptionalDateString(data, 'updatedAt');
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64 && data.createdAt.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$"))) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64 && data.updatedAt.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$")));
     }
 
     function isValidHouseRule(data, propertyId, ruleId) {
@@ -473,7 +460,7 @@ service cloud.firestore {
       // Only SuperAdmin can update or delete subscriptions (prevents privilege escalation & trial resets)
       allow update: if isSuperAdmin() &&
                        isValidHostSubscription(request.resource.data, uid) &&
-                       areImmutableFieldsUnchanged(['userId']) &&
+                       uidNotModified() &&
                        isOptionalImmutableUnchanged('createdAt');
       allow delete: if isSuperAdmin();
     }
@@ -494,11 +481,15 @@ service cloud.firestore {
                        uidUnchanged() &&
                        isValidProperty(request.resource.data, propertyId);
 
-      allow update: if isDocOwner() &&
-                       uidNotModified() &&
-                       isValidProperty(request.resource.data, propertyId) &&
-                       areImmutableFieldsUnchanged(['id', 'userId']) &&
-                       isOptionalImmutableUnchanged('createdAt');
+      // Direct O(1) ownership & immutable-field checks (avoids .diff(resource.data) over large Base64 payloads)
+      allow update: if request.auth != null &&
+                       resource.data.userId == request.auth.uid &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.id == resource.data.id &&
+                       (!('createdAt' in resource.data) ||
+                        ('createdAt' in request.resource.data &&
+                         request.resource.data.createdAt == resource.data.createdAt)) &&
+                       isValidProperty(request.resource.data, propertyId);
 
       allow delete: if isDocOwner();
 
