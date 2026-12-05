@@ -25,7 +25,7 @@ import { LocalPlacesEditor } from './LocalPlacesEditor';
 import { FinanceDashboard } from './FinanceDashboard';
 import { SuperAdminPanel } from './SuperAdminPanel';
 import { getDefaultPropertyData, loadDemoData } from '@/lib/demoData';
-import { DEFAULT_APP_LOGO } from '@/lib/imageUtils';
+import { DEFAULT_APP_LOGO, buildPublicGuestShareUrl } from '@/lib/imageUtils';
 import { useTransactions } from '@/hooks/useProperty';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Property, HouseRule, LocalPlace } from '@/types';
@@ -72,7 +72,11 @@ export function AdminPanel({
   }, [property.logoUrl]);
 
   const isCloudLinked = Boolean(user && property.userId === user.uid);
-  const publicGuestUrl = `${window.location.origin}/?p=${encodeURIComponent(property.id)}`;
+  const publicGuestUrl = buildPublicGuestShareUrl(
+    window.location.origin,
+    property.id,
+    property.logoUrl
+  );
 
   const tabs: { id: Tab; label: string; icon: React.ElementType; badge?: string }[] = [
     { id: 'property', label: 'Proprietà', icon: Settings },

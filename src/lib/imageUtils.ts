@@ -237,3 +237,23 @@ export function estimateDataUrlKB(dataUrl: string): number {
   const base64Len = commaIdx >= 0 ? dataUrl.length - commaIdx - 1 : dataUrl.length;
   return Math.max(1, Math.round((base64Len * 3) / 4 / 1024));
 }
+
+export function getLogoVersionHash(logoUrl: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < logoUrl.length; i++) {
+    hash ^= logoUrl.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function buildPublicGuestShareUrl(
+  origin: string,
+  propertyId: string,
+  logoUrl?: string
+): string {
+  const trimmedLogo = logoUrl?.trim() || '';
+  const base = `${origin}/?p=${encodeURIComponent(propertyId)}`;
+  if (!trimmedLogo) return base;
+  return `${base}&v=${getLogoVersionHash(trimmedLogo)}`;
+}

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { Property } from '@/types';
-import { DEFAULT_APP_LOGO } from '@/lib/imageUtils';
+import { DEFAULT_APP_LOGO, getLogoVersionHash } from '@/lib/imageUtils';
 
 function inferImageMimeType(url: string): string {
   const match = url.match(/^data:(image\/[a-z0-9.+-]+);base64,/i);
@@ -37,7 +37,9 @@ function upsertMeta(attr: 'name' | 'property', key: string, content: string): vo
 }
 
 export function useAppBranding(property: Property | null): void {
+  const propertyId = property?.id?.trim() || '';
   const propertyName = property?.name?.trim() || 'GuestGuide';
+  const propertyDescription = property?.description?.trim() || '';
   const customLogo = property?.logoUrl?.trim() || '';
 
   useEffect(() => {
@@ -45,9 +47,14 @@ export function useAppBranding(property: Property | null): void {
     const absoluteDefault192 = `${origin}${DEFAULT_APP_LOGO}`;
     const absoluteDefault512 = `${origin}/icon-512.png`;
 
+    const ogLogoUrl =
+      customLogo && propertyId
+        ? `${origin}/api/og-logo?p=${encodeURIComponent(propertyId)}&v=${getLogoVersionHash(customLogo)}`
+        : absoluteDefault512;
+
     const iconHref = customLogo || '/favicon.png';
-    const touchIconHref = customLogo || '/apple-touch-icon.png';
-    const shareImageHref = customLogo || absoluteDefault512;
+    const touchIconHref = customLogo && propertyId ? ogLogoUrl : customLogo || '/apple-touch-icon.png';
+    const shareImageHref = ogLogoUrl;
     const iconMime = customLogo ? inferImageMimeType(customLogo) : 'image/png';
 
     document.title = property?.name?.trim()
@@ -58,7 +65,11 @@ export function useAppBranding(property: Property | null): void {
     upsertHeadLink('apple-touch-icon', touchIconHref);
     upsertMeta('name', 'apple-mobile-web-app-title', propertyName.slice(0, 24));
     upsertMeta('property', 'og:title', `${propertyName} — Guida Ospiti`);
+    if (propertyDescription) {
+      upsertMeta('property', 'og:description', propertyDescription.slice(0, 190));
+    }
     upsertMeta('property', 'og:image', shareImageHref);
+    upsertMeta('property', 'og:image:secure_url', shareImageHref);
     upsertMeta('name', 'twitter:image', shareImageHref);
 
     // Manifest PWA dinamico così "Installa App / Aggiungi a Home" usa logo e nome della struttura
@@ -114,5 +125,5 @@ export function useAppBranding(property: Property | null): void {
     return () => {
       URL.revokeObjectURL(manifestUrl);
     };
-  }, [property?.name, propertyName, customLogo]);
+  }, [property?.name, propertyId, propertyName, propertyDescription, customLogo]);
 }
