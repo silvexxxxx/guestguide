@@ -23,6 +23,7 @@ import {
 } from '@/lib/firebaseService';
 import {
   HOST_PHOTO_MAX_LENGTH,
+  LOGO_MAX_LENGTH,
   COVER_PHOTO_MAX_LENGTH,
   MAX_COVER_PHOTOS,
   isValidHttpUrl,
@@ -272,6 +273,16 @@ export function useProperty() {
         );
       }
 
+      const nextLogoUrl = (
+        safeUpdates.logoUrl !== undefined ? safeUpdates.logoUrl : property.logoUrl || ''
+      ).trim();
+
+      if (!isValidImageValue(nextLogoUrl, LOGO_MAX_LENGTH, true)) {
+        throw new Error(
+          'Il Logo non è valido o è troppo pesante: carica un\'immagine con il pulsante "Carica Logo" oppure incolla un link https:// valido.'
+        );
+      }
+
       let nextCoverPhotos = property.coverPhotos ?? [];
       if (safeUpdates.coverPhotos !== undefined) {
         nextCoverPhotos = safeUpdates.coverPhotos
@@ -290,6 +301,7 @@ export function useProperty() {
         ...safeUpdates,
         name: nextName,
         hostPhotoUrl: nextHostPhotoUrl,
+        ...(safeUpdates.logoUrl !== undefined ? { logoUrl: nextLogoUrl } : {}),
         ...(safeUpdates.coverPhotos !== undefined ? { coverPhotos: nextCoverPhotos } : {}),
       };
 

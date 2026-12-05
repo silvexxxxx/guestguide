@@ -1,6 +1,11 @@
 export const HOST_PHOTO_MAX_LENGTH = 90_000;
+export const LOGO_MAX_LENGTH = 90_000;
+export const LOGO_TARGET_SIZE = 256;
+export const DEFAULT_APP_LOGO = '/icon-192.png';
 export const COVER_PHOTO_MAX_LENGTH = 165_000;
 export const MAX_COVER_PHOTOS = 4;
+
+export type LogoFitMode = 'contain' | 'cover';
 
 const HTTP_URL_REGEX = /^https?:\/\/.+/i;
 const DATA_IMAGE_REGEX = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
@@ -124,6 +129,107 @@ export function compressCoverPhoto(file: File): Promise<string> {
     maxLength: COVER_PHOTO_MAX_LENGTH,
     cropSquare: false,
   });
+}
+
+interface CompressLogoOptions {
+  fit?: LogoFitMode;
+  targetSize?: number;
+  maxLength?: number;
+}
+
+export async function compressLogoImage(
+  file: File,
+  {
+    fit = 'contain',
+    targetSize = LOGO_TARGET_SIZE,
+    maxLength = LOGO_MAX_LENGTH,
+  }: CompressLogoOptions = {}
+): Promise<string> {
+  const hasImageExtension = /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(file.name || '');
+  const isImageMime = Boolean(file.type && file.type.startsWith('image/'));
+  if (!isImageMime && !(file.type === '' && hasImageExtension)) {
+    throw new Error('Seleziona un file immagine valido (PNG, JPG, WebP o SVG).');
+  }
+
+  const img = await loadImageFromFile(file);
+  const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '');
+  const srcW = img.naturalWidth || img.width || (isSvg ? targetSize : 0);
+  const srcH = img.naturalHeight || img.height || (isSvg ? targetSize : 0);
+
+  if (!srcW || !srcH) {
+    throw new Error('Immagine logo non valida o danneggiata.');
+  }
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Il browser non supporta l\'adattamento automatico delle immagini.');
+  }
+
+  const drawLogo = (size: number, fillWhiteBg: boolean) => {
+    canvas.width = size;
+    canvas.height = size;
+    ctx.clearRect(0, 0, size, size);
+    if (fillWhiteBg) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    if (fit === 'cover') {
+      const side = Math.min(srcW, srcH);
+      const sx = Math.floor((srcW - side) / 2);
+      const sy = Math.floor((srcH - side) / 2);
+      ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+    } else {
+      const padding = Math.round(size * 0.07);
+      const inner = size - padding * 2;
+      const scale = Math.min(inner / srcW, inner / srcH);
+      const drawW = Math.max(1, Math.round(srcW * scale));
+      const drawH = Math.max(1, Math.round(srcH * scale));
+      const dx = Math.round((size - drawW) / 2);
+      const dy = Math.round((size - drawH) / 2);
+      ctx.drawImage(img, 0, 0, srcW, srcH, dx, dy, drawW, drawH);
+    }
+  };
+
+  const sizes = [targetSize, 192, 144];
+  const webpQualities = [0.9, 0.82, 0.72, 0.6];
+  const jpegQualities = [0.88, 0.78, 0.68, 0.56, 0.45];
+
+  for (const size of sizes) {
+    drawLogo(size, false);
+
+    // 1. PNG (mantiene trasparenza e nitidezza massima sui loghi vettoriali/grafici)
+    const pngDataUrl = canvas.toDataURL('image/png');
+    if (pngDataUrl.length <= maxLength && DATA_IMAGE_REGEX.test(pngDataUrl)) {
+      return pngDataUrl;
+    }
+
+    // 2. WebP (mantiene trasparenza con peso molto ridotto)
+    for (const q of webpQualities) {
+      const webpDataUrl = canvas.toDataURL('image/webp', q);
+      if (
+        webpDataUrl.startsWith('data:image/webp;base64,') &&
+        webpDataUrl.length <= maxLength &&
+        DATA_IMAGE_REGEX.test(webpDataUrl)
+      ) {
+        return webpDataUrl;
+      }
+    }
+
+    // 3. Fallback JPEG su sfondo bianco pulito
+    drawLogo(size, true);
+    for (const q of jpegQualities) {
+      const jpegDataUrl = canvas.toDataURL('image/jpeg', q);
+      if (jpegDataUrl.length <= maxLength && DATA_IMAGE_REGEX.test(jpegDataUrl)) {
+        return jpegDataUrl;
+      }
+    }
+  }
+
+  throw new Error('Il logo è troppo pesante anche dopo l\'adattamento. Prova con un\'immagine più semplice o leggera.');
 }
 
 export function estimateDataUrlKB(dataUrl: string): number {

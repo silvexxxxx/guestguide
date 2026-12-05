@@ -1,24 +1,35 @@
 import React, { useState, useEffect } from 'react';
-import { Download, Share, PlusSquare, X, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Download, Share, PlusSquare, X, CheckCircle2 } from 'lucide-react';
+import { DEFAULT_APP_LOGO } from '@/lib/imageUtils';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-export const PWAInstallButton: React.FC = () => {
+interface PWAInstallButtonProps {
+  logoUrl?: string;
+  propertyName?: string;
+}
+
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ logoUrl, propertyName }) => {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [showIOSModal, setShowIOSModal] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [installedSuccess, setInstalledSuccess] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [logoUrl]);
 
   useEffect(() => {
     // Verifica se è già installata in modalità standalone
     const isStandaloneMode =
       window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as any).standalone === true;
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
 
     if (isStandaloneMode) {
       setIsStandalone(true);
@@ -27,7 +38,8 @@ export const PWAInstallButton: React.FC = () => {
 
     // Rileva iOS
     const ua = window.navigator.userAgent;
-    const isIOSDevice = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
+    const isIOSDevice =
+      /iPad|iPhone|iPod/.test(ua) && !(window as Window & { MSStream?: unknown }).MSStream;
     setIsIOS(isIOSDevice);
 
     // Gestione evento beforeinstallprompt (Android / Chrome / Edge)
@@ -121,12 +133,19 @@ export const PWAInstallButton: React.FC = () => {
               <X className="w-5 h-5" />
             </button>
 
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-sky-500 to-amber-500 text-white flex items-center justify-center mx-auto mb-4 shadow-md overflow-hidden">
-              <img src="/icon-192.png" alt="GuestGuide" className="w-full h-full object-cover" />
+            <div className="w-14 h-14 rounded-2xl bg-white border border-sky-100 flex items-center justify-center mx-auto mb-4 shadow-md overflow-hidden">
+              <img
+                src={logoUrl && !logoFailed ? logoUrl : DEFAULT_APP_LOGO}
+                alt={propertyName || 'GuestGuide'}
+                onError={() => {
+                  if (logoUrl) setLogoFailed(true);
+                }}
+                className="w-full h-full object-contain"
+              />
             </div>
 
             <h3 className="text-lg font-bold text-center text-gray-900">
-              Installa GuestGuide su iPhone
+              Installa {propertyName?.trim() || 'GuestGuide'} su iPhone
             </h3>
             <p className="text-xs text-center text-gray-500 mt-1 mb-5">
               Aggiungi l'icona alla tua schermata Home per aprirla come una vera app

@@ -27,6 +27,7 @@ export function mapFirestoreToProperty(id: string, data: Record<string, unknown>
     hostName: (data.hostName as string) || '',
     hostPhone: (data.hostPhone as string) || '',
     hostPhotoUrl: (data.hostPhotoUrl as string) || '',
+    logoUrl: (data.logoUrl as string) || '',
     coverPhotos: rawCoverPhotos,
     wifiName: (data.wifiName as string) || '',
     wifiPassword: (data.wifiPassword as string) || '',
@@ -49,6 +50,7 @@ export function buildPropertyUpdatePayload(prop: Partial<Property>): UpdateData<
   if (prop.hostName !== undefined) payload.hostName = prop.hostName;
   if (prop.hostPhone !== undefined) payload.hostPhone = prop.hostPhone;
   if (prop.hostPhotoUrl !== undefined) payload.hostPhotoUrl = prop.hostPhotoUrl.trim();
+  if (prop.logoUrl !== undefined) payload.logoUrl = prop.logoUrl.trim();
   if (prop.coverPhotos !== undefined) {
     payload.coverPhotos = prop.coverPhotos
       .map((u) => u.trim())
@@ -98,6 +100,7 @@ export async function seedInitialPropertyForUser(userId: string): Promise<Proper
       hostName: defaultData.hostName,
       hostPhone: defaultData.hostPhone,
       hostPhotoUrl: defaultData.hostPhotoUrl,
+      logoUrl: defaultData.logoUrl || '',
       coverPhotos: [],
       wifiName: defaultData.wifiName,
       wifiPassword: defaultData.wifiPassword,

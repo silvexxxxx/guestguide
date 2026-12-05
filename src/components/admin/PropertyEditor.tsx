@@ -23,6 +23,7 @@ import {
   isValidHttpUrl,
   MAX_COVER_PHOTOS,
 } from '@/lib/imageUtils';
+import { LogoUploader } from './LogoUploader';
 
 interface Props {
   property: Property;
@@ -76,6 +77,7 @@ export function PropertyEditor({ property, onSave }: Props) {
 
   const [uploadingHostPhoto, setUploadingHostPhoto] = useState(false);
   const [uploadingCoverPhoto, setUploadingCoverPhoto] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [hostImgFailed, setHostImgFailed] = useState(false);
   const [showManualUrl, setShowManualUrl] = useState(false);
@@ -85,9 +87,15 @@ export function PropertyEditor({ property, onSave }: Props) {
 
   const hostFileInputRef = useRef<HTMLInputElement>(null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
+  const skipNextPropSyncRef = useRef(false);
 
   // Sincronizza il form se i dati della proprietà vengono aggiornati dal cloud
   useEffect(() => {
+    if (skipNextPropSyncRef.current) {
+      skipNextPropSyncRef.current = false;
+      setForm((prev) => ({ ...prev, logoUrl: property.logoUrl ?? '' }));
+      return;
+    }
     setForm(property);
     setHostImgFailed(false);
     setManualUrlInput(
@@ -174,6 +182,22 @@ export function PropertyEditor({ property, onSave }: Props) {
     set('coverPhotos', next);
   };
 
+  const handleQuickSaveLogo = async (logoUrlToSave: string) => {
+    const trimmed = logoUrlToSave.trim();
+    if (trimmed && !trimmed.startsWith('data:image/') && !isValidHttpUrl(trimmed)) {
+      throw new Error(
+        'Il link del Logo non è valido. Usa il pulsante "Carica Logo" oppure incolla un link che inizi con https:// (o ripristina il predefinito).'
+      );
+    }
+    skipNextPropSyncRef.current = true;
+    try {
+      await onSave({ logoUrl: trimmed });
+    } catch (err) {
+      skipNextPropSyncRef.current = false;
+      throw err;
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError(null);
@@ -192,6 +216,14 @@ export function PropertyEditor({ property, onSave }: Props) {
       return;
     }
 
+    const logoVal = (form.logoUrl || '').trim();
+    if (logoVal && !logoVal.startsWith('data:image/') && !isValidHttpUrl(logoVal)) {
+      setSaveError(
+        'Il link del Logo non è valido. Usa il pulsante "Carica Logo" oppure incolla un link che inizi con https:// (o ripristina il predefinito).'
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       await onSave({
@@ -200,6 +232,7 @@ export function PropertyEditor({ property, onSave }: Props) {
         hostName: form.hostName,
         hostPhone: form.hostPhone,
         hostPhotoUrl: photoVal,
+        logoUrl: logoVal,
         coverPhotos: form.coverPhotos ?? [],
         wifiName: form.wifiName,
         wifiPassword: form.wifiPassword,
@@ -256,6 +289,17 @@ export function PropertyEditor({ property, onSave }: Props) {
             placeholder="es. Villa Tramonto"
           />
         </div>
+
+        {/* Logo Personalizzato App & Guida Ospiti */}
+        <LogoUploader
+          logoUrl={form.logoUrl ?? ''}
+          savedLogoUrl={property.logoUrl ?? ''}
+          propertyName={form.name}
+          propertyCity={form.city}
+          onChange={(nextUrl) => set('logoUrl', nextUrl)}
+          onQuickSave={handleQuickSaveLogo}
+          onBusyChange={setLogoBusy}
+        />
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Nome Host</label>
           <input
@@ -534,7 +578,7 @@ export function PropertyEditor({ property, onSave }: Props) {
 
       <button
         type="submit"
-        disabled={saving || uploadingHostPhoto || uploadingCoverPhoto}
+        disabled={saving || uploadingHostPhoto || uploadingCoverPhoto || logoBusy}
         className={`w-full flex items-center justify-center gap-2 font-semibold py-3 rounded-xl transition-all duration-200 cursor-pointer ${
           saved ? 'bg-green-500 text-white' : 'bg-amber-600 hover:bg-amber-700 text-white'
         } disabled:opacity-60`}

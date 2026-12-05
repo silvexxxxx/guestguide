@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Printer, QrCode } from 'lucide-react';
 import { LanguageSelector } from './LanguageSelector';
 import { HeroCarousel } from './HeroCarousel';
@@ -10,6 +10,7 @@ import { LocalGuideSection } from './LocalGuideSection';
 import { EmergencySection } from './EmergencySection';
 import { QRPoster } from './QRPoster';
 import { tr, type Lang } from '@/lib/i18n';
+import { DEFAULT_APP_LOGO } from '@/lib/imageUtils';
 import type { Property, HouseRule, LocalPlace } from '@/types';
 
 interface Props {
@@ -22,6 +23,13 @@ interface Props {
 export function GuestGuide({ property, houseRules, localPlaces, onAdminClick }: Props) {
   const [lang, setLang] = useState<Lang>('it');
   const [showQR, setShowQR] = useState(false);
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoImgFailed(false);
+  }, [property.logoUrl]);
+
+  const activeLogoSrc = property.logoUrl && !logoImgFailed ? property.logoUrl : DEFAULT_APP_LOGO;
 
   if (showQR) {
     return <QRPoster property={property} lang={lang} onBack={() => setShowQR(false)} />;
@@ -32,10 +40,22 @@ export function GuestGuide({ property, houseRules, localPlaces, onAdminClick }: 
       {/* Header */}
       <header className="bg-white/95 backdrop-blur-md shadow-xs border-b border-sky-100/80 sticky top-0 z-30 print:hidden">
         <div className="max-w-2xl mx-auto px-4 py-3">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h1 className="font-bold text-gray-800 text-sm sm:text-base leading-tight">{property.name}</h1>
-              {property.city && <p className="text-xs text-gray-400">{property.city}</p>}
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-10 rounded-xl overflow-hidden border border-sky-100 bg-white shadow-xs shrink-0 flex items-center justify-center">
+                <img
+                  src={activeLogoSrc}
+                  alt={property.name}
+                  onError={() => {
+                    if (property.logoUrl) setLogoImgFailed(true);
+                  }}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="min-w-0">
+                <h1 className="font-bold text-gray-800 text-sm sm:text-base leading-tight truncate">{property.name}</h1>
+                {property.city && <p className="text-xs text-gray-400 truncate">{property.city}</p>}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -67,9 +87,14 @@ export function GuestGuide({ property, houseRules, localPlaces, onAdminClick }: 
       </header>
 
       {/* Print header */}
-      <div className="hidden print:block p-6 border-b border-gray-200 mb-6">
-        <h1 className="text-2xl font-bold text-gray-800">{property.name}</h1>
-        {property.city && <p className="text-gray-500">{property.address}, {property.city}</p>}
+      <div className="hidden print:flex items-center gap-4 p-6 border-b border-gray-200 mb-6">
+        <div className="w-14 h-14 rounded-xl overflow-hidden border border-gray-200 bg-white shrink-0 flex items-center justify-center">
+          <img src={activeLogoSrc} alt={property.name} className="w-full h-full object-contain" />
+        </div>
+        <div>
+          <h1 className="text-2xl font-bold text-gray-800">{property.name}</h1>
+          {property.city && <p className="text-gray-500">{property.address}, {property.city}</p>}
+        </div>
       </div>
 
       {/* Content */}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Settings,
   MapPin,
@@ -25,6 +25,7 @@ import { LocalPlacesEditor } from './LocalPlacesEditor';
 import { FinanceDashboard } from './FinanceDashboard';
 import { SuperAdminPanel } from './SuperAdminPanel';
 import { getDefaultPropertyData, loadDemoData } from '@/lib/demoData';
+import { DEFAULT_APP_LOGO } from '@/lib/imageUtils';
 import { useTransactions } from '@/hooks/useProperty';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Property, HouseRule, LocalPlace } from '@/types';
@@ -63,7 +64,12 @@ export function AdminPanel({
   const [loadingDemo, setLoadingDemo] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copiedGuestLink, setCopiedGuestLink] = useState(false);
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
   const { transactions, addTransaction, deleteTransaction } = useTransactions(property.id);
+
+  useEffect(() => {
+    setLogoImgFailed(false);
+  }, [property.logoUrl]);
 
   const isCloudLinked = Boolean(user && property.userId === user.uid);
   const publicGuestUrl = `${window.location.origin}/?p=${encodeURIComponent(property.id)}`;
@@ -101,6 +107,7 @@ export function AdminPanel({
           hostName: demo.hostName,
           hostPhone: demo.hostPhone,
           hostPhotoUrl: demo.hostPhotoUrl,
+          logoUrl: demo.logoUrl ?? '',
           coverPhotos: [],
           wifiName: demo.wifiName,
           wifiPassword: demo.wifiPassword,
@@ -141,8 +148,13 @@ export function AdminPanel({
       <header className="bg-white shadow-xs border-b border-gray-200 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-600 to-amber-500 flex items-center justify-center text-white shadow-xs shrink-0">
-              <BarChart2 className="w-4 h-4" />
+            <div className="w-9 h-9 rounded-xl bg-white border border-gray-200 overflow-hidden flex items-center justify-center shadow-xs shrink-0">
+              <img
+                src={property.logoUrl && !logoImgFailed ? property.logoUrl : DEFAULT_APP_LOGO}
+                alt={property.name}
+                onError={() => setLogoImgFailed(true)}
+                className="w-full h-full object-contain"
+              />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">

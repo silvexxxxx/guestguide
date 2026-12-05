@@ -1,6 +1,8 @@
+import { useState, useEffect } from 'react';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { tr, type Lang } from '@/lib/i18n';
+import { DEFAULT_APP_LOGO } from '@/lib/imageUtils';
 import type { Property } from '@/types';
 
 interface Props {
@@ -10,6 +12,13 @@ interface Props {
 }
 
 export function QRPoster({ property, lang, onBack }: Props) {
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoImgFailed(false);
+  }, [property.logoUrl]);
+
+  const activeLogoSrc = property.logoUrl && !logoImgFailed ? property.logoUrl : DEFAULT_APP_LOGO;
   const guideUrl = property.id
     ? `${window.location.origin}/?p=${encodeURIComponent(property.id)}`
     : window.location.href;
@@ -43,9 +52,18 @@ export function QRPoster({ property, lang, onBack }: Props) {
         >
           <div className="h-full flex flex-col items-center justify-center p-8 gap-6"
             style={{ background: 'linear-gradient(135deg, #fffbf0 0%, #fff8e1 50%, #fef3c7 100%)' }}>
-            {/* Top decoration */}
+            {/* Top decoration & Logo */}
             <div className="text-center">
-              <div className="w-16 h-1.5 bg-amber-500 rounded-full mx-auto mb-4" />
+              <div className="w-16 h-16 rounded-2xl overflow-hidden bg-white shadow-md border-2 border-amber-200 mx-auto mb-3 flex items-center justify-center">
+                <img
+                  src={activeLogoSrc}
+                  alt={property.name}
+                  onError={() => {
+                    if (property.logoUrl) setLogoImgFailed(true);
+                  }}
+                  className="w-full h-full object-contain"
+                />
+              </div>
               <h1 className="text-2xl font-bold text-gray-800 text-center leading-tight">
                 {property.name}
               </h1>

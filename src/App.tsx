@@ -5,6 +5,7 @@ import { AdminPanel } from '@/components/admin/AdminPanel';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PWAInstallButton } from '@/components/common/PWAInstallButton';
 import { useProperty } from '@/hooks/useProperty';
+import { useAppBranding } from '@/hooks/useAppBranding';
 import { useAuth } from '@/contexts/AuthContext';
 import { isFirebaseConfigured } from '@/lib/firebase';
 
@@ -33,6 +34,8 @@ export default function App() {
     deletePlace,
     reload,
   } = useProperty();
+
+  useAppBranding(property);
 
   // Quando si clicca "Admin" dalla vista ospite:
   const handleAdminTrigger = () => {
@@ -95,7 +98,7 @@ export default function App() {
           onReload={reload}
           onGuestView={() => setView('guest')}
         />
-        <PWAInstallButton />
+        <PWAInstallButton logoUrl={property.logoUrl} propertyName={property.name} />
       </>
     );
   }
@@ -206,7 +209,7 @@ export default function App() {
       )}
 
       {/* Pulsante Flottante Installa PWA */}
-      <PWAInstallButton />
+      <PWAInstallButton logoUrl={property.logoUrl} propertyName={property.name} />
     </>
   );
 }

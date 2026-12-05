@@ -42,6 +42,7 @@ rules_version = '2';
 //   - hostName: string (required, <= 120 chars)
 //   - hostPhone: string (required, <= 40 chars)
 //   - hostPhotoUrl: string (required, '' or http(s) URL <= 2048 chars or Base64 image data URI [jpeg/jpg/png/webp] <= 100000 chars)
+//   - logoUrl: string (optional, '' or http(s) URL <= 2048 chars or Base64 image data URI [jpeg/jpg/png/webp] <= 100000 chars)
 //   - coverPhotos: list<string> (optional, 0..4 items; each a non-empty http(s) URL <= 2048 chars or Base64 image data URI [jpeg/jpg/png/webp] <= 180000 chars)
 //   - wifiName: string (required, <= 120 chars)
 //   - wifiPassword: string (required, <= 128 chars)
@@ -339,7 +340,7 @@ service cloud.firestore {
     function isValidProperty(data, propertyId) {
       return data.keys().hasOnly([
                'id', 'userId', 'slug', 'name', 'description',
-               'hostName', 'hostPhone', 'hostPhotoUrl', 'coverPhotos',
+               'hostName', 'hostPhone', 'hostPhotoUrl', 'logoUrl', 'coverPhotos',
                'wifiName', 'wifiPassword',
                'checkinTime', 'checkoutTime',
                'checkinInstructions', 'checkoutInstructions', 'welcomeText',
@@ -364,6 +365,7 @@ service cloud.firestore {
              data.hostPhone is string && data.hostPhone.size() <= 40 &&
              data.hostPhotoUrl is string &&
              (data.hostPhotoUrl == '' || isValidImageUrl(data.hostPhotoUrl, 100000)) &&
+             (!('logoUrl' in data) || (data.logoUrl is string && (data.logoUrl == '' || isValidImageUrl(data.logoUrl, 100000)))) &&
              (!('coverPhotos' in data) || isValidCoverPhotosList(data.coverPhotos)) &&
              data.wifiName is string && data.wifiName.size() <= 120 &&
              data.wifiPassword is string && data.wifiPassword.size() <= 128 &&
