@@ -19,17 +19,21 @@ rules_version = '2';
 //   - email: string (required, valid email, <= 254 chars; must match auth token email on host self-create)
 //   - role: string (required, enum: 'host' | 'superadmin'; locked to 'host' on host self-create)
 //   - accessType: string (required, enum: 'free_trial' | 'lemonsqueezy' | 'manual_grant' | 'lifetime'; locked to 'free_trial' on host self-create)
+//   - planTier: string (optional, enum: 'trial' | 'starter' | 'pro' | 'agency' | 'vip' | 'lifetime'; if present on host self-create must be 'trial')
 //   - validUntil: string | null (required key; ISO-8601 date string <= 64 chars or null; non-null string required on host self-create)
+//   - validUntilTs: timestamp | null (optional on general schema; required timestamp on host self-create within (request.time, request.time + 15d + 10m])
 //   - maxProperties: int (required, 0..1000; locked to 1 on host self-create)
 //   - isActive: bool (required; locked to true on host self-create)
 //   - adminNotes: string (required, <= 2000 chars; locked to '' on host self-create)
 //   - lsCustomerId: string | null (optional, <= 128 chars; disallowed on host self-create)
 //   - lsSubscriptionId: string | null (optional, <= 128 chars; disallowed on host self-create)
+//   - lsVariantId: string | null (optional, <= 128 chars; disallowed on host self-create)
+//   - lsStatus: string | null (optional, enum: 'on_trial' | 'active' | 'paused' | 'past_due' | 'unpaid' | 'cancelled' | 'expired'; disallowed on host self-create)
 //   - createdAt: string (required, ISO-8601 date string <= 64 chars, immutable)
 //   - updatedAt: string (required, ISO-8601 date string <= 64 chars)
 // Access:
 //   - SuperAdmin: full read (get, list) and write (create, update, delete).
-//   - Owner (uid == auth.uid): get only (never list) + strict one-time free_trial create; update/delete denied.
+//   - Owner (uid == auth.uid): get only (never list) + strict one-time 15-day free_trial create; update/delete denied.
 //
 // Collection: properties
 // Document ID: {propertyId}
@@ -60,9 +64,9 @@ rules_version = '2';
 //   - createdAt: string (optional, ISO-8601 date string <= 64 chars, immutable once set)
 //   - updatedAt: string (optional, ISO-8601 date string <= 64 chars)
 // Access:
-//   - Get: public if isPublic == true (for /?p={propertyId} guest links), or document owner, or SuperAdmin.
-//   - List: restricted to authenticated document owner (filtered by userId) or SuperAdmin (prevents bulk scraping).
-//   - Create/Update/Delete: authenticated owner only, with full schema validation.
+//   - Get: public if isPublic == true (for /?p={propertyId} guest links, even if host subscription expired), or document owner, or SuperAdmin.
+//   - List: restricted to authenticated document owner (filtered by userId, even if expired) or SuperAdmin (prevents bulk scraping).
+//   - Create/Update/Delete: authenticated owner with an active host subscription (or SuperAdmin) only, with full schema validation.
 //
 // Subcollection: properties/{propertyId}/house_rules
 // Document ID: {ruleId}
@@ -74,7 +78,7 @@ rules_version = '2';
 //   - sortOrder: number (required, 0..10000)
 // Access:
 //   - Read: if parent property exists and (isPublic == true OR caller owns parent property), or SuperAdmin.
-//   - Create/Update/Delete: parent property owner only, with full schema validation.
+//   - Create/Update/Delete: parent property owner with an active host subscription (or SuperAdmin) only, with full schema validation.
 //
 // Subcollection: properties/{propertyId}/local_places
 // Document ID: {placeId}
@@ -90,7 +94,7 @@ rules_version = '2';
 //   - sortOrder: number (required, 0..10000)
 // Access:
 //   - Read: if parent property exists and (isPublic == true OR caller owns parent property), or SuperAdmin.
-//   - Create/Update/Delete: parent property owner only, with full schema validation.
+//   - Create/Update/Delete: parent property owner with an active host subscription (or SuperAdmin) only, with full schema validation.
 //
 // Subcollection: properties/{propertyId}/transactions
 // Document ID: {txId}
@@ -105,8 +109,9 @@ rules_version = '2';
 //   - notes: string (required, <= 2000 chars)
 //   - createdAt: string (optional, ISO-8601 date string <= 64 chars, immutable once set)
 // Access:
-//   - Strictly private financial records: Read/Create/Update/Delete allowed ONLY for the
-//     authenticated owner of the existing parent property. Never readable by guests.
+//   - Strictly private financial records: Read allowed ONLY for the authenticated owner of the
+//     existing parent property (even if expired). Create/Update/Delete also require an active
+//     host subscription (or SuperAdmin). Never readable by guests.
 //
 // ===============================================================
 
@@ -287,15 +292,37 @@ service cloud.firestore {
              getPropertyData(propertyId).isPublic == true;
     }
 
+    // Check if an existing host_subscriptions document grants active write access.
+    // Preserves backwards compatibility for legacy host docs created before validUntilTs existed.
+    function isActiveSubscriptionData(subData) {
+      return 'isActive' in subData &&
+             subData.isActive == true &&
+             (('accessType' in subData && subData.accessType == 'lifetime') ||
+              !('validUntilTs' in subData) ||
+              (subData.validUntilTs is timestamp && subData.validUntilTs > request.time));
+    }
+
+    // Check if the authenticated caller is SuperAdmin or has an active host subscription (O(1) cached read)
+    function hasActiveHostSubscription() {
+      return isSuperAdmin() ||
+             (isAuthenticated() &&
+              exists(/databases/$(database)/documents/host_subscriptions/$(request.auth.uid)) &&
+              isActiveSubscriptionData(
+                get(/databases/$(database)/documents/host_subscriptions/$(request.auth.uid)).data
+              ));
+    }
+
     // ===============================================================
     // Domain Validators (Used in BOTH create and update rules)
     // ===============================================================
 
     function isValidHostSubscription(data, uid) {
       return hasOnlyAllowedFields([
-               'userId', 'email', 'role', 'accessType', 'validUntil',
+               'userId', 'email', 'role', 'accessType', 'planTier',
+               'validUntil', 'validUntilTs',
                'maxProperties', 'isActive', 'adminNotes',
-               'lsCustomerId', 'lsSubscriptionId', 'createdAt', 'updatedAt'
+               'lsCustomerId', 'lsSubscriptionId', 'lsVariantId', 'lsStatus',
+               'createdAt', 'updatedAt'
              ]) &&
              hasRequiredFields([
                'userId', 'email', 'role', 'accessType', 'validUntil',
@@ -306,7 +333,13 @@ service cloud.firestore {
              isValidEmail(data.email) &&
              data.role in ['host', 'superadmin'] &&
              data.accessType in ['free_trial', 'lemonsqueezy', 'manual_grant', 'lifetime'] &&
+             (!('planTier' in data) ||
+              (data.planTier is string &&
+               data.planTier in ['trial', 'starter', 'pro', 'agency', 'vip', 'lifetime'])) &&
              (data.validUntil == null || isValidDateString(data.validUntil)) &&
+             (!('validUntilTs' in data) ||
+              data.validUntilTs == null ||
+              data.validUntilTs is timestamp) &&
              data.maxProperties is int &&
              data.maxProperties >= 0 &&
              data.maxProperties <= 1000 &&
@@ -314,15 +347,21 @@ service cloud.firestore {
              validStringLength(data.adminNotes, 0, 2000) &&
              isValidOptionalNullableString(data, 'lsCustomerId', 128) &&
              isValidOptionalNullableString(data, 'lsSubscriptionId', 128) &&
+             isValidOptionalNullableString(data, 'lsVariantId', 128) &&
+             (!('lsStatus' in data) ||
+              data.lsStatus == null ||
+              (data.lsStatus is string &&
+               data.lsStatus in ['on_trial', 'active', 'paused', 'past_due', 'unpaid', 'cancelled', 'expired'])) &&
              isValidDateString(data.createdAt) &&
              isValidDateString(data.updatedAt);
     }
 
-    // Strict invariants for a host initializing their own 14-day free trial
+    // Strict invariants for a host initializing their own 15-day free trial
     function isValidNewHostTrial(data, uid) {
       return isValidHostSubscription(data, uid) &&
              hasOnlyAllowedFields([
-               'userId', 'email', 'role', 'accessType', 'validUntil',
+               'userId', 'email', 'role', 'accessType', 'planTier',
+               'validUntil', 'validUntilTs',
                'maxProperties', 'isActive', 'adminNotes', 'createdAt', 'updatedAt'
              ]) &&
              data.userId == request.auth.uid &&
@@ -330,8 +369,13 @@ service cloud.firestore {
              data.email == request.auth.token.email &&
              data.role == 'host' &&
              data.accessType == 'free_trial' &&
+             (!('planTier' in data) || data.planTier == 'trial') &&
              data.validUntil is string &&
              isValidDateString(data.validUntil) &&
+             'validUntilTs' in data &&
+             data.validUntilTs is timestamp &&
+             data.validUntilTs > request.time &&
+             data.validUntilTs <= request.time + duration.value(15, 'd') + duration.value(10, 'm') &&
              data.maxProperties == 1 &&
              data.isActive == true &&
              data.adminNotes == '';
@@ -455,7 +499,7 @@ service cloud.firestore {
       // Only SuperAdmin can list all host subscriptions (prevents PII leakage)
       allow list: if isSuperAdmin();
 
-      // SuperAdmin can create any valid subscription; normal hosts can ONLY self-initialize a 14-day free trial
+      // SuperAdmin can create any valid subscription; normal hosts can ONLY self-initialize a 15-day free trial
       allow create: if (isSuperAdmin() && isValidHostSubscription(request.resource.data, uid)) ||
                        (isOwner(uid) && isValidNewHostTrial(request.resource.data, uid));
 
@@ -481,9 +525,11 @@ service cloud.firestore {
 
       allow create: if isAuthenticated() &&
                        uidUnchanged() &&
+                       hasActiveHostSubscription() &&
                        isValidProperty(request.resource.data, propertyId);
 
-      // Direct O(1) ownership & immutable-field checks (avoids .diff(resource.data) over large Base64 payloads)
+      // Direct O(1) ownership, active-subscription & immutable-field checks
+      // (avoids .diff(resource.data) over large Base64 payloads)
       allow update: if request.auth != null &&
                        resource.data.userId == request.auth.uid &&
                        request.resource.data.userId == resource.data.userId &&
@@ -491,9 +537,10 @@ service cloud.firestore {
                        (!('createdAt' in resource.data) ||
                         ('createdAt' in request.resource.data &&
                          request.resource.data.createdAt == resource.data.createdAt)) &&
+                       hasActiveHostSubscription() &&
                        isValidProperty(request.resource.data, propertyId);
 
-      allow delete: if isDocOwner();
+      allow delete: if isDocOwner() && hasActiveHostSubscription();
 
       // 3. House Rules subcollection
       match /house_rules/{ruleId} {
@@ -502,13 +549,15 @@ service cloud.firestore {
                        isPropertyOwner(propertyId);
 
         allow create: if isPropertyOwner(propertyId) &&
+                         hasActiveHostSubscription() &&
                          isValidHouseRule(request.resource.data, propertyId, ruleId);
 
         allow update: if isPropertyOwner(propertyId) &&
+                         hasActiveHostSubscription() &&
                          isValidHouseRule(request.resource.data, propertyId, ruleId) &&
                          areImmutableFieldsUnchanged(['id', 'propertyId']);
 
-        allow delete: if isPropertyOwner(propertyId);
+        allow delete: if isPropertyOwner(propertyId) && hasActiveHostSubscription();
       }
 
       // 4. Local Places subcollection
@@ -518,13 +567,15 @@ service cloud.firestore {
                        isPropertyOwner(propertyId);
 
         allow create: if isPropertyOwner(propertyId) &&
+                         hasActiveHostSubscription() &&
                          isValidLocalPlace(request.resource.data, propertyId, placeId);
 
         allow update: if isPropertyOwner(propertyId) &&
+                         hasActiveHostSubscription() &&
                          isValidLocalPlace(request.resource.data, propertyId, placeId) &&
                          areImmutableFieldsUnchanged(['id', 'propertyId']);
 
-        allow delete: if isPropertyOwner(propertyId);
+        allow delete: if isPropertyOwner(propertyId) && hasActiveHostSubscription();
       }
 
       // 5. Financial Transactions subcollection (Strictly private to property owner)
@@ -532,14 +583,16 @@ service cloud.firestore {
         allow read: if isPropertyOwner(propertyId);
 
         allow create: if isPropertyOwner(propertyId) &&
+                         hasActiveHostSubscription() &&
                          isValidTransaction(request.resource.data, propertyId, txId);
 
         allow update: if isPropertyOwner(propertyId) &&
+                         hasActiveHostSubscription() &&
                          isValidTransaction(request.resource.data, propertyId, txId) &&
                          areImmutableFieldsUnchanged(['id', 'propertyId']) &&
                          isOptionalImmutableUnchanged('createdAt');
 
-        allow delete: if isPropertyOwner(propertyId);
+        allow delete: if isPropertyOwner(propertyId) && hasActiveHostSubscription();
       }
     }
 

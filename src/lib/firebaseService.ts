@@ -81,21 +81,25 @@ export function generateSlug(name: string): string {
   return `${base}-${Math.random().toString(36).substring(2, 7)}`;
 }
 
-// Inizializza la prima proprietà su Firestore per un nuovo Host
-export async function seedInitialPropertyForUser(userId: string): Promise<Property | null> {
+// Inizializza una nuova proprietà su Firestore per un Host
+export async function seedInitialPropertyForUser(
+  userId: string,
+  customName?: string
+): Promise<Property | null> {
   if (!isFirebaseConfigured) return null;
 
   try {
     const propertyId = crypto.randomUUID();
     const defaultData = getDefaultPropertyData(propertyId);
-    const slug = generateSlug(defaultData.name);
+    const finalName = customName?.trim() || defaultData.name;
+    const slug = generateSlug(finalName);
     const now = new Date().toISOString();
 
     const propertyDoc = {
       id: propertyId,
       userId,
       slug,
-      name: defaultData.name,
+      name: finalName,
       description: defaultData.description,
       hostName: defaultData.hostName,
       hostPhone: defaultData.hostPhone,

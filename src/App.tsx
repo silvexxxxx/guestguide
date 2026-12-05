@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Loader, X, KeyRound } from 'lucide-react';
 import { GuestGuide } from '@/components/guest/GuestGuide';
 import { AdminPanel } from '@/components/admin/AdminPanel';
+import { SubscriptionPaywall } from '@/components/admin/SubscriptionPaywall';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PWAInstallButton } from '@/components/common/PWAInstallButton';
 import { useProperty } from '@/hooks/useProperty';
@@ -12,22 +13,32 @@ import { isFirebaseConfigured } from '@/lib/firebase';
 type View = 'guest' | 'admin';
 
 export default function App() {
-  const [view, setView] = useState<View>('guest');
+  const [billingReturned, setBillingReturned] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('billing') === 'success';
+  });
+  const [view, setView] = useState<View>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('billing') === 'success' ? 'admin' : 'guest';
+  });
   const [showPinModal, setShowPinModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [enteredPin, setEnteredPin] = useState('');
   const [pinError, setPinError] = useState(false);
 
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, subscriptionStatus, isLoading: authLoading } = useAuth();
 
   const {
     property,
+    properties,
     houseRules,
     localPlaces,
     loading,
     cloudSyncing,
     syncError,
     saveProperty,
+    selectProperty,
+    createProperty,
     addRule,
     deleteRule,
     addPlace,
@@ -36,6 +47,16 @@ export default function App() {
   } = useProperty();
 
   useAppBranding(property);
+
+  // Ripulisci ?billing=success dall'URL non appena l'accesso è confermato
+  useEffect(() => {
+    if (billingReturned && user && subscriptionStatus.hasAdminAccess) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('billing');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      setBillingReturned(false);
+    }
+  }, [billingReturned, user, subscriptionStatus.hasAdminAccess]);
 
   // Quando si clicca "Admin" dalla vista ospite:
   const handleAdminTrigger = () => {
@@ -83,14 +104,30 @@ export default function App() {
   }
 
   if (view === 'admin') {
+    // Se l'host è autenticato su cloud ma il trial/abbonamento è scaduto o sospeso, blocca solo il Pannello Host
+    if (user && isFirebaseConfigured && !subscriptionStatus.hasAdminAccess) {
+      return (
+        <SubscriptionPaywall
+          mode="gate"
+          propertyName={property.name}
+          propertiesCount={Math.max(1, properties.length)}
+          onGuestView={() => setView('guest')}
+          billingReturned={billingReturned}
+        />
+      );
+    }
+
     return (
       <>
         <AdminPanel
           property={property}
+          properties={properties}
           houseRules={houseRules}
           localPlaces={localPlaces}
           syncError={syncError}
           onSaveProperty={saveProperty}
+          onSelectProperty={selectProperty}
+          onCreateProperty={createProperty}
           onAddRule={addRule}
           onDeleteRule={deleteRule}
           onAddPlace={addPlace}

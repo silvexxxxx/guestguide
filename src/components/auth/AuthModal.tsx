@@ -151,7 +151,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 🎁
               </div>
               <div className="text-xs">
-                <span className="font-bold block text-amber-900">14 Giorni di Prova Gratuita</span>
+                <span className="font-bold block text-amber-900">15 Giorni di Prova Gratuita</span>
                 Accesso a tutte le funzionalità Pro. Nessuna carta di credito richiesta.
               </div>
             </div>

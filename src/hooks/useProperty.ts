@@ -94,7 +94,8 @@ async function fetchSubcollections(propertyId: string): Promise<{
 }
 
 export function useProperty() {
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, subscription, subscriptionStatus, isSuperAdmin, isLoading: authLoading } = useAuth();
+  const [properties, setProperties] = useState<Property[]>([]);
   const [property, setProperty] = useState<Property | null>(null);
   const [houseRules, setHouseRules] = useState<HouseRule[]>([]);
   const [localPlaces, setLocalPlaces] = useState<LocalPlace[]>([]);
@@ -187,6 +188,7 @@ export function useProperty() {
           );
           const propSnap = await getDocs(propsQuery);
 
+          let allUserProps: Property[] = [];
           let currentProp: Property | null = null;
 
           if (!propSnap.empty) {
@@ -195,13 +197,31 @@ export function useProperty() {
               const bTime = (b.data().createdAt as string) || '';
               return bTime.localeCompare(aTime);
             });
-            const latest = sortedDocs[0];
-            currentProp = mapFirestoreToProperty(latest.id, latest.data());
-          } else {
-            currentProp = await seedInitialPropertyForUser(user.uid);
+            allUserProps = sortedDocs.map((d) => mapFirestoreToProperty(d.id, d.data()));
+            const savedActiveId = (() => {
+              try {
+                return localStorage.getItem(`gg_active_property_${user.uid}`);
+              } catch {
+                return null;
+              }
+            })();
+            currentProp =
+              (savedActiveId && allUserProps.find((p) => p.id === savedActiveId)) ||
+              allUserProps[0];
+          } else if (subscriptionStatus.hasAdminAccess || isSuperAdmin) {
+            const created = await seedInitialPropertyForUser(user.uid);
+            if (created) {
+              allUserProps = [created];
+              currentProp = created;
+            }
           }
 
+          setProperties(allUserProps);
+
           if (!currentProp) {
+            if (!subscriptionStatus.hasAdminAccess && !isSuperAdmin) {
+              return;
+            }
             throw new Error('Impossibile creare o caricare la proprietà sul cloud.');
           }
 
@@ -237,10 +257,11 @@ export function useProperty() {
         setCloudSyncing(false);
       }
     } else {
+      setProperties([]);
       setCloudSyncing(false);
       setSyncError(null);
     }
-  }, [user, authLoading]);
+  }, [user, authLoading, subscriptionStatus.hasAdminAccess, isSuperAdmin]);
 
   useEffect(() => {
     load();
@@ -325,9 +346,104 @@ export function useProperty() {
 
       await db.properties.put(updated);
       setProperty(updated);
+      setProperties((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setSyncError(null);
     },
     [property, user]
+  );
+
+  const selectProperty = useCallback(
+    async (propertyId: string) => {
+      const target = properties.find((p) => p.id === propertyId);
+      if (!target || target.id === property?.id) return;
+
+      setCloudSyncing(true);
+      setSyncError(null);
+      try {
+        if (user) {
+          try {
+            localStorage.setItem(`gg_active_property_${user.uid}`, target.id);
+          } catch {
+            // ignore storage errors
+          }
+        }
+        await db.properties.clear();
+        await db.properties.put(target);
+        setProperty(target);
+
+        if (user && isFirebaseConfigured) {
+          const { rules: mappedRules, places: mappedPlaces } = await fetchSubcollections(target.id);
+          setHouseRules(mappedRules);
+          await db.houseRules.clear();
+          if (mappedRules.length > 0) await db.houseRules.bulkPut(mappedRules);
+
+          setLocalPlaces(mappedPlaces);
+          await db.localPlaces.clear();
+          if (mappedPlaces.length > 0) await db.localPlaces.bulkPut(mappedPlaces);
+        }
+      } catch (err) {
+        console.error('Errore cambio struttura:', err);
+        setSyncError(formatFirestoreError(err));
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [properties, property?.id, user]
+  );
+
+  const createProperty = useCallback(
+    async (customName?: string) => {
+      if (!user || !isFirebaseConfigured) {
+        throw new Error('Accedi con il tuo account cloud per creare nuove strutture.');
+      }
+
+      const maxAllowed = isSuperAdmin ? 99 : subscription?.maxProperties ?? 1;
+      if (properties.length >= maxAllowed) {
+        throw new Error(
+          `Hai raggiunto il limite massimo di ${maxAllowed} ${
+            maxAllowed === 1 ? 'struttura' : 'strutture'
+          } del tuo piano attuale. Passa a un piano superiore per aggiungerne altre.`
+        );
+      }
+
+      setCloudSyncing(true);
+      setSyncError(null);
+      try {
+        const created = await seedInitialPropertyForUser(user.uid, customName);
+        if (!created) {
+          throw new Error('Impossibile creare la nuova struttura su Firestore.');
+        }
+
+        try {
+          localStorage.setItem(`gg_active_property_${user.uid}`, created.id);
+        } catch {
+          // ignore
+        }
+
+        setProperties((prev) => [created, ...prev]);
+        await db.properties.clear();
+        await db.properties.put(created);
+        setProperty(created);
+
+        const { rules: mappedRules, places: mappedPlaces } = await fetchSubcollections(created.id);
+        setHouseRules(mappedRules);
+        await db.houseRules.clear();
+        if (mappedRules.length > 0) await db.houseRules.bulkPut(mappedRules);
+
+        setLocalPlaces(mappedPlaces);
+        await db.localPlaces.clear();
+        if (mappedPlaces.length > 0) await db.localPlaces.bulkPut(mappedPlaces);
+
+        return created;
+      } catch (err) {
+        const formatted = formatFirestoreError(err);
+        setSyncError(formatted);
+        throw new Error(formatted);
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [user, isSuperAdmin, subscription?.maxProperties, properties.length]
   );
 
   const addRule = useCallback(
@@ -506,6 +622,7 @@ export function useProperty() {
 
   return {
     property,
+    properties,
     houseRules,
     localPlaces,
     loading,
@@ -513,6 +630,8 @@ export function useProperty() {
     syncError,
     isPublicGuestView,
     saveProperty,
+    selectProperty,
+    createProperty,
     addRule,
     updateRule,
     deleteRule,

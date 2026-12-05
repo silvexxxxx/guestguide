@@ -27,6 +27,16 @@ export interface Property {
 }
 
 export type AccessType = 'free_trial' | 'lemonsqueezy' | 'manual_grant' | 'lifetime';
+export type PlanTier = 'trial' | 'starter' | 'pro' | 'agency' | 'vip' | 'lifetime';
+export type BillingInterval = 'monthly' | 'yearly';
+export type LemonSqueezyStatus =
+  | 'on_trial'
+  | 'active'
+  | 'paused'
+  | 'past_due'
+  | 'unpaid'
+  | 'cancelled'
+  | 'expired';
 
 export interface HostSubscription {
   id: string;
@@ -34,12 +44,16 @@ export interface HostSubscription {
   email: string;
   role: 'host' | 'superadmin';
   accessType: AccessType;
+  planTier?: PlanTier;
   validUntil: string | null;
+  hasValidUntilTs?: boolean;
   maxProperties: number;
   isActive: boolean;
   adminNotes?: string;
   lsCustomerId?: string;
   lsSubscriptionId?: string;
+  lsVariantId?: string;
+  lsStatus?: LemonSqueezyStatus;
   createdAt?: string;
 }
 

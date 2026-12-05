@@ -18,12 +18,16 @@ import {
   Cloud,
   AlertTriangle,
   RefreshCw,
+  Building2,
+  Plus,
+  CreditCard,
 } from 'lucide-react';
 import { PropertyEditor } from './PropertyEditor';
 import { HouseRulesEditor } from './HouseRulesEditor';
 import { LocalPlacesEditor } from './LocalPlacesEditor';
 import { FinanceDashboard } from './FinanceDashboard';
 import { SuperAdminPanel } from './SuperAdminPanel';
+import { SubscriptionPaywall } from './SubscriptionPaywall';
 import { getDefaultPropertyData, loadDemoData } from '@/lib/demoData';
 import { DEFAULT_APP_LOGO, buildPublicGuestShareUrl } from '@/lib/imageUtils';
 import { useTransactions } from '@/hooks/useProperty';
@@ -34,10 +38,13 @@ type Tab = 'property' | 'rules' | 'places' | 'finance' | 'superadmin';
 
 interface Props {
   property: Property;
+  properties: Property[];
   houseRules: HouseRule[];
   localPlaces: LocalPlace[];
   syncError?: string | null;
   onSaveProperty: (updates: Partial<Property>) => Promise<void>;
+  onSelectProperty: (propertyId: string) => Promise<void>;
+  onCreateProperty: (customName?: string) => Promise<Property>;
   onAddRule: (rule: Omit<HouseRule, 'id' | 'propertyId'>) => Promise<void>;
   onDeleteRule: (id: string) => Promise<void>;
   onAddPlace: (place: Omit<LocalPlace, 'id' | 'propertyId'>) => Promise<void>;
@@ -48,10 +55,13 @@ interface Props {
 
 export function AdminPanel({
   property,
+  properties,
   houseRules,
   localPlaces,
   syncError,
   onSaveProperty,
+  onSelectProperty,
+  onCreateProperty,
   onAddRule,
   onDeleteRule,
   onAddPlace,
@@ -59,12 +69,15 @@ export function AdminPanel({
   onReload,
   onGuestView,
 }: Props) {
-  const { user, subscription, isSuperAdmin, signOut } = useAuth();
+  const { user, subscription, subscriptionStatus, isSuperAdmin, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<Tab>('property');
   const [loadingDemo, setLoadingDemo] = useState(false);
+  const [creatingProperty, setCreatingProperty] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copiedGuestLink, setCopiedGuestLink] = useState(false);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const [showBillingModal, setShowBillingModal] = useState(false);
+  const [billingReason, setBillingReason] = useState<string | undefined>(undefined);
   const { transactions, addTransaction, deleteTransaction } = useTransactions(property.id);
 
   useEffect(() => {
@@ -77,6 +90,9 @@ export function AdminPanel({
     property.id,
     property.logoUrl
   );
+  const maxProperties = isSuperAdmin ? 99 : subscription?.maxProperties ?? 1;
+  const ownedProperties = properties.length > 0 ? properties : [property];
+  const canAddMoreProperties = ownedProperties.length < maxProperties;
 
   const tabs: { id: Tab; label: string; icon: React.ElementType; badge?: string }[] = [
     { id: 'property', label: 'Proprietà', icon: Settings },
@@ -89,6 +105,11 @@ export function AdminPanel({
     tabs.push({ id: 'superadmin', label: 'SuperAdmin', icon: Crown, badge: 'PRO' });
   }
 
+  const openUpgradeModal = (reason?: string) => {
+    setBillingReason(reason);
+    setShowBillingModal(true);
+  };
+
   const handleCopyGuestLink = async () => {
     try {
       await navigator.clipboard.writeText(publicGuestUrl);
@@ -96,6 +117,36 @@ export function AdminPanel({
       setTimeout(() => setCopiedGuestLink(false), 2500);
     } catch {
       window.prompt('Copia il link pubblico della tua guida ospiti:', publicGuestUrl);
+    }
+  };
+
+  const handleAddProperty = async () => {
+    if (!isCloudLinked) {
+      alert('Accedi con il tuo account cloud per creare nuove strutture.');
+      return;
+    }
+
+    if (!canAddMoreProperties) {
+      openUpgradeModal(
+        `Hai raggiunto il limite di ${maxProperties} ${
+          maxProperties === 1 ? 'struttura' : 'strutture'
+        } del tuo piano attuale. Passa al piano Pro (fino a 5 strutture) o Agency (fino a 20 strutture) per aggiungere altre guide.`
+      );
+      return;
+    }
+
+    const name = window.prompt('Nome della nuova struttura (es. Appartamento Mare Blu):');
+    if (!name || !name.trim()) return;
+
+    setCreatingProperty(true);
+    try {
+      await onCreateProperty(name.trim());
+      setActiveTab('property');
+      setMobileMenuOpen(false);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Errore durante la creazione della struttura.');
+    } finally {
+      setCreatingProperty(false);
     }
   };
 
@@ -139,13 +190,6 @@ export function AdminPanel({
     onGuestView();
   };
 
-  // Calcolo giorni rimanenti prova
-  const getTrialDaysRemaining = () => {
-    if (!subscription?.validUntil) return 0;
-    const diff = new Date(subscription.validUntil).getTime() - Date.now();
-    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
-  };
-
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Top bar */}
@@ -183,14 +227,29 @@ export function AdminPanel({
                   </span>
                 )}
                 {subscription?.accessType === 'free_trial' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-semibold">
-                    <Clock className="w-2.5 h-2.5" /> {getTrialDaysRemaining()} gg prova
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openUpgradeModal()}
+                    title="Attiva un piano prima della scadenza della prova"
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer transition-colors ${
+                      subscriptionStatus.isExpiringSoon
+                        ? 'bg-red-100 text-red-700 hover:bg-red-200'
+                        : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                    }`}
+                  >
+                    <Clock className="w-2.5 h-2.5" /> {subscriptionStatus.daysRemaining} gg prova
+                  </button>
                 )}
                 {subscription?.accessType === 'lemonsqueezy' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
-                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> Pro
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openUpgradeModal()}
+                    title="Gestisci piano o fatture"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-[10px] font-semibold cursor-pointer transition-colors"
+                  >
+                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />{' '}
+                    {subscriptionStatus.statusLabel}
+                  </button>
                 )}
               </div>
               <p className="text-xs text-gray-400 leading-none mt-1 truncate">
@@ -211,6 +270,20 @@ export function AdminPanel({
               >
                 <Crown className="w-3.5 h-3.5 text-amber-500" />
                 <span className="hidden md:inline">SuperAdmin</span>
+              </button>
+            )}
+
+            {user && !isSuperAdmin && subscription?.accessType !== 'lifetime' && (
+              <button
+                type="button"
+                onClick={() => openUpgradeModal()}
+                title="Gestisci abbonamento e piani"
+                className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 transition-colors cursor-pointer"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">
+                  {subscription?.accessType === 'lemonsqueezy' ? 'Piano' : 'Attiva Piano'}
+                </span>
               </button>
             )}
 
@@ -264,13 +337,73 @@ export function AdminPanel({
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto flex">
+      <div className="max-w-6xl mx-auto flex flex-col sm:flex-row">
         {/* Sidebar */}
         <aside
           className={`${
             mobileMenuOpen ? 'block' : 'hidden'
-          } sm:block w-full sm:w-56 bg-white border-r border-gray-100 min-h-[calc(100vh-57px)] p-3`}
+          } sm:block w-full sm:w-60 bg-white border-r border-gray-100 sm:min-h-[calc(100vh-57px)] p-3 space-y-4`}
         >
+          {/* Selettore Multi-Struttura */}
+          {isCloudLinked && (
+            <div className="p-2.5 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1">
+                  <Building2 className="w-3 h-3 text-amber-600" />
+                  Strutture ({ownedProperties.length}/{maxProperties === 99 ? '∞' : maxProperties})
+                </span>
+              </div>
+
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {ownedProperties.map((prop) => {
+                  const isCurrent = prop.id === property.id;
+                  return (
+                    <button
+                      key={prop.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectProperty(prop.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-all cursor-pointer ${
+                        isCurrent
+                          ? 'bg-white text-amber-900 font-bold shadow-xs border border-amber-200'
+                          : 'text-gray-600 hover:bg-white/70 font-medium'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          isCurrent ? 'bg-amber-500' : 'bg-gray-300'
+                        }`}
+                      />
+                      <span className="truncate flex-1">{prop.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAddProperty}
+                disabled={creatingProperty}
+                className={`w-full flex items-center justify-center gap-1.5 text-xs font-semibold px-2.5 py-2 rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
+                  canAddMoreProperties
+                    ? 'bg-white hover:bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-slate-900 hover:bg-slate-800 text-white border-slate-900'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>
+                  {creatingProperty
+                    ? 'Creazione...'
+                    : canAddMoreProperties
+                      ? 'Nuova Struttura'
+                      : 'Aumenta Limite Case'}
+                </span>
+              </button>
+            </div>
+          )}
+
           <nav className="space-y-1">
             {tabs.map((tab) => {
               const Icon = tab.icon;
@@ -313,7 +446,7 @@ export function AdminPanel({
             })}
           </nav>
 
-          <div className="mt-4 pt-4 border-t border-gray-100 sm:block hidden">
+          <div className="pt-4 border-t border-gray-100 sm:block hidden">
             <button
               onClick={handleLoadDemo}
               disabled={loadingDemo}
@@ -327,6 +460,33 @@ export function AdminPanel({
 
         {/* Main content */}
         <main className="flex-1 p-4 sm:p-6 space-y-4">
+          {/* Banner avviso scadenza imminente trial (<= 3 giorni) */}
+          {subscriptionStatus.isExpiringSoon && !isSuperAdmin && (
+            <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-950 text-xs">
+              <div className="flex items-start gap-2.5">
+                <Clock className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    La tua prova gratuita scade tra {subscriptionStatus.daysRemaining}{' '}
+                    {subscriptionStatus.daysRemaining === 1 ? 'giorno' : 'giorni'}
+                  </p>
+                  <p className="mt-0.5 text-amber-900/80">
+                    La guida pubblica resterà sempre online per gli ospiti, ma per continuare a
+                    modificare il pannello attiva un piano (a partire da €7/mese).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => openUpgradeModal()}
+                className="inline-flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3.5 py-2 rounded-xl shrink-0 cursor-pointer shadow-xs"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                Attiva Piano
+              </button>
+            </div>
+          )}
+
           {syncError && (
             <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-red-800 text-xs">
               <div className="flex items-start gap-2.5">
@@ -400,6 +560,20 @@ export function AdminPanel({
           </div>
         </main>
       </div>
+
+      {/* Modal Upgrade / Gestione Piano */}
+      {showBillingModal && (
+        <SubscriptionPaywall
+          mode="modal"
+          reasonMessage={billingReason}
+          propertyName={property.name}
+          propertiesCount={ownedProperties.length}
+          onClose={() => {
+            setShowBillingModal(false);
+            setBillingReason(undefined);
+          }}
+        />
+      )}
     </div>
   );
 }
